@@ -2310,7 +2310,7 @@ def test_lineup_page_shows_start_sit_recommendations(monkeypatch) -> None:
 
     client = TestClient(web_app.app)
     client.cookies.set("wp_session", session_id)
-    response = client.get("/lineup?league=11111")
+    response = client.get("/lineup?league=11111&view=classic")
 
     assert response.status_code == 200
     assert "Recommended Starter" in response.text
@@ -2328,18 +2328,64 @@ def test_lineup_page_shows_start_sit_recommendations(monkeypatch) -> None:
     assert "Sync Week 1 with MFL" in response.text
     assert "Only this league and week" in response.text
 
+    studio = client.get("/lineup?league=11111&week=1&view=studio")
+    assert studio.status_code == 200
+    default = client.get("/lineup?league=11111&week=1")
+    assert 'id="studio-form"' in default.text
+    assert "Classic editor" in default.text
+    assert 'data-mobile-view="starters"' in default.text
+    assert 'id="studio-picker"' in default.text
+    assert 'data-empty-slot' in default.text
+    assert 'id="studio-form"' in studio.text
+    assert 'action="/lineup/preview"' in studio.text
+    assert 'name="csrf_token" value="csrf"' in studio.text
+    assert "Recommended Starter" in studio.text
+    assert "Median" in studio.text
+    assert 'data-studio-player' in studio.text
+    assert 'id="lineup-form"' not in studio.text
+    assert 'id="studio-search"' not in studio.text
+    assert client.get("/lineup?league=11111&view=unknown").status_code == 400
+
     current = web_app.sessions[session_id]
     current.emergency_lineup_prompted.add(league.id)
     current.emergency_lineup_modes[league.id] = "priority"
     current.emergency_lineup_priorities[league.id] = ("p1",)
-    answered = client.get("/lineup?league=11111")
+    answered = client.get("/lineup?league=11111&view=classic")
     assert "ONE-TIME QUESTION" not in answered.text
     assert "PREGAME SAFEGUARD" in answered.text
     assert "Preferred replacement order" in answered.text
     assert 'value="p1"' in answered.text
 
 
-def test_lineup_force_sync_refreshes_only_the_displayed_week(monkeypatch) -> None:
+def test_lineup_usage_reuses_catalog_without_mfl_reads(monkeypatch) -> None:
+    league = MFLLeague('11111', '0001', 'League')
+    current = web_app.BrowserSession('cookie', 2026, [league], 'csrf')
+    player = MFLPlayer('p1', 'Receiver, Test', 'WR', 'NEP')
+    current.player_catalog = {'p1': player}
+    web_app.sessions['usage-test'] = current
+    observed = []
+    def load(players, **kwargs):
+        observed.append((players, kwargs))
+        return {'players': {'p1': {'metrics': [], 'appearance_weeks': [6, 8, 9]}}, 'partial': False, 'source': 'nflverse'}, []
+    monkeypatch.setattr(web_app, 'player_usage_trends', load)
+    monkeypatch.setattr(web_app, '_client', lambda *args: pytest.fail('Usage must not reread MFL'))
+    client = TestClient(web_app.app)
+    client.cookies.set('wp_session', 'usage-test')
+    for score_week, points in [(6, -1), (8, 0), (9, 10)]:
+        current.read_cache[f'2026:11111:report:player-scores:week-{score_week}'] = (time.monotonic() + 60, {'p1': points})
+    response = client.get('/api/lineup-usage?league=11111&week=10&players=p1,unknown')
+    assert response.status_code == 200
+    assert response.json()['players']['p1']['recent_scoring']['average'] == 3
+    assert observed == [([player], {'year': 2026, 'before_week': 10})]
+    assert client.get('/api/lineup-usage?league=11111&week=1&players=p1').status_code == 200
+    assert len(observed) == 1
+    assert client.get('/api/lineup-usage?league=11111&week=19&players=p1').status_code == 400
+    assert client.get('/api/lineup-usage?league=99999&week=10&players=p1').status_code == 404
+    web_app.sessions.pop('usage-test', None)
+
+
+@pytest.mark.parametrize("view", ["", "classic", "studio"])
+def test_lineup_force_sync_refreshes_only_the_displayed_week(monkeypatch, view) -> None:
     web_app.sessions.clear()
     session_id = "lineup-sync-session"
     league = MFLLeague("11111", "0001", "Home League")
@@ -2372,11 +2418,11 @@ def test_lineup_force_sync_refreshes_only_the_displayed_week(monkeypatch) -> Non
 
     response = client.post(
         "/lineup/sync",
-        data={"csrf_token": "csrf", "league": league.id, "week": "3"},
+        data={"csrf_token": "csrf", "league": league.id, "week": "3", "view": view},
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert response.headers["location"] == "/lineup?league=11111&week=3&synced=1"
+    assert response.headers["location"] == "/lineup?league=11111&week=3&synced=1" + (f"&view={view}" if view else "")
     assert calls == [3]
     assert current.read_cache[week_three_key][1] is refreshed
     assert current.read_cache[week_four_key][1] == "keep-week-four"
@@ -3038,7 +3084,7 @@ def test_live_scores_page_renders_mfl_matchup(monkeypatch) -> None:
     )
     client = TestClient(web_app.app)
     client.cookies.set("wp_session", session_id)
-    response = client.get("/scores?league=11111&week=1")
+    response = client.get("/scores?league=11111&week=1&view=matchup")
     assert response.status_code == 200
     assert "Week 1" in response.text
     assert "Week 2 · Current" in response.text
@@ -3055,7 +3101,7 @@ def test_live_scores_page_renders_mfl_matchup(monkeypatch) -> None:
     assert 'class="matchup-player-row"' in response.text
     # An explicit choice survives a return without a week query parameter.
     monkeypatch.setattr(web_app, "_load_live_scoring_week", lambda client, requested_week=None, **kwargs: (requested_week, 2, live, {}, head_to_head))
-    returned = client.get("/scores?league=11111")
+    returned = client.get("/scores?league=11111&view=matchup")
     assert "Week 1 Scores" in returned.text
 
     web_app.shared_read_cache.clear()
@@ -3075,9 +3121,10 @@ def test_live_scores_page_renders_mfl_matchup(monkeypatch) -> None:
             "0002": MFLFranchise("0002", "Opponent", ""),
         })
     monkeypatch.setattr(web_app.MFLClient, "league_details", fake_details)
-    timeline = client.get("/scores?league=11111&week=1&view=timeline")
+    timeline = client.get("/scores?league=11111&week=1")
     assert timeline.status_code == 200
-    assert "Timeline experiment" in timeline.text
+    assert "Matchup timeline" in timeline.text
+    assert 'view=matchup' in timeline.text and "Classic matchup" in timeline.text
     assert "Your week. In motion." in timeline.text
     assert "broadcast-timeline.css" in timeline.text
     assert "Live Player" in timeline.text

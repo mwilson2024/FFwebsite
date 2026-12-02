@@ -468,6 +468,28 @@ supports manifest shortcuts. A true iPhone Home Screen widget is not a web/PWA
 feature; that would require a separately shipped native iOS app and WidgetKit
 extension. The signed-in Home screen remains the private, one-tap score surface.
 
+The default lineup editor places the roster beside legal starter slots on desktop.
+On mobile, Starters and Bench tabs share a full-width replacement picker. Legal
+FLEX reassignment keeps existing healthy starters selected, and review stays at
+the bottom. The previous editor remains available under Classic editor
+(`view=classic`). All changes are drafts until reviewed and confirmed.
+
+Scores defaults to the Timeline view; Classic matchup remains an explicit option.
+Week changes and refreshes preserve the selected scoring view.
+
+Optional lineup usage context loads after the roster without rereading MFL. Public
+nflverse weekly player stats and PFR snap counts compare the last available game
+before the selected week with up to three prior appearances. Snap-share changes
+use percentage points; targets/carries use per-game count differences. Byes and
+missing data are never treated as zero. The Last 3 column averages verified
+appearances only when their official MFL score reports are already cached;
+it preserves genuine zero and negative scores. Exact name, NFL team, and position matching
+rejects ambiguous identities; traded players may have partial history. Each source
+is bounded to 32 MiB/100,000 rows, with connect/read timeouts and a 20-second stream
+budget. Successful season feeds are process-cached for six hours; failures cool
+down for 30 minutes. The feeds never receive MFL cookies. MFL lineup validation,
+locks, review, and confirmation remain authoritative.
+
 The multi-week roster planner reads the current MFL roster and lineup rules, then
 uses one cached nflverse schedule download to show upcoming byes, likely open
 starter slots, Weeks 15–17 opponents, available-player upgrades, and depth-chart

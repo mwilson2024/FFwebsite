@@ -3,6 +3,7 @@
 Run: python -m uvicorn ui_preview:app --app-dir tests --port 8766
 """
 from types import SimpleNamespace
+import time
 
 from weekly_projections.web import app as web
 from weekly_projections.mfl.client import (
@@ -43,11 +44,12 @@ PLAYERS = [
     MFLPlayer("18", "Parsons, Micah", "LB", "DAL", espn_id="4361423", jersey="11"),
 ]
 SCORES = dict(zip([p.id for p in PLAYERS], [24, 22, 21, 19, 22, 20, 15, 13, 16, 23, 18, 14, 8, 7, 14, 13, 12, 9]))
-OWN_ROSTER = {"1", "3", "5", "7", "8", "9", "13"}
-OTHER_ROSTER = {"2", "4", "6", "10", "11", "12", "16"}
+OWN_ROSTER = {"1", "3", "5", "7", "8", "9", "13", "15", "16", "17"}
+OTHER_ROSTER = {"2", "4", "6", "10", "11", "12"}
 OWN_STARTERS = {"1", "3", "5", "7", "8"}
 OTHER_STARTERS = {"2", "4", "6", "11", "12"}
 STATUSES = {player_id: ("S" if player_id in OWN_STARTERS else "NS") for player_id in OWN_ROSTER}
+PREVIEW_TIME = int(time.time())
 
 
 class DemoClient:
@@ -107,12 +109,13 @@ class DemoClient:
     def named_players(self, ids): return [self._players[x] for x in ids]
     def lineup_settings(self):
         return MFLLineupSettings(5, (MFLLineupRule("QB",1,1), MFLLineupRule("RB",1,2), MFLLineupRule("WR",1,2), MFLLineupRule("TE",1,1)))
-    def player_roster_statuses(self, ids, *, week=None): return dict(STATUSES)
+    def player_roster_statuses(self, ids, *, week=None, fallback_player_ids=None): return dict(STATUSES)
     def nfl_team_kickoffs(self, *, week):
         kickoffs = {
-            "BUF":1789085700, "MIN":1789306200, "PHI":1789318800,
-            "CIN":1789318800, "DET":1789331100, "BAL":1789345200,
-            "ARI":1789431300,
+            "BUF":PREVIEW_TIME - 7200, "MIN":PREVIEW_TIME + 86400,
+            "PHI":PREVIEW_TIME + 86400, "CIN":PREVIEW_TIME + 86400,
+            "DET":PREVIEW_TIME + 97200, "BAL":PREVIEW_TIME + 108000,
+            "ARI":PREVIEW_TIME + 172800, "SFO":PREVIEW_TIME + 172800,
         }
         self.week_games = {
             team: {"kickoff": kickoff, "opponent": "vs NFL"}
@@ -120,11 +123,38 @@ class DemoClient:
         }
         return kickoffs
     def projected_scores(self, **kwargs): return dict(SCORES)
+    def player_scores(self, *, period):
+        if period == "YTD": return {pid: round(score * 8.2, 1) for pid, score in SCORES.items()}
+        if period == "AVG": return {pid: round(score * .91, 1) for pid, score in SCORES.items()}
+        return {pid: round(score * (0.85 + (int(period) % 4) * .08), 1) for pid, score in SCORES.items()}
     def injuries(self, **kwargs): return {}
     def submit_lineup(self, *, week, starter_ids): return {"status":"test-only; nothing sent"}
 
 
 web._client = lambda current, league: DemoClient()
+web.templates.env.globals["is_ui_preview"] = True
+
+
+def demo_usage(players, *, year, before_week):
+    from weekly_projections.usage_trends import _metric
+    output = {}
+    for player in players:
+        metrics = []
+        if player.position.upper() in {'QB', 'RB', 'WR', 'TE'}:
+            sample = [dict(week=before_week - 4 + index,
+                           targets=4 + int(player.id) % 3 + extra,
+                           carries=12 + extra, snap_share=.45 + extra * .05)
+                      for index, extra in enumerate((0, 1, 1, 3)) if before_week - 4 + index > 0]
+            fields = [('snap_share', 'Snap share')]
+            if player.position in {'RB', 'WR', 'TE'}: fields.insert(0, ('targets', 'Targets'))
+            if player.position == 'RB': fields.insert(1, ('carries', 'Carries'))
+            metrics = [metric for field, label in fields
+                       if (metric := _metric(sample, field, label, before_week))]
+        output[player.id] = {'metrics': metrics, 'appearance_weeks': list(range(max(1, before_week - 4), before_week))}
+    return {'players': output, 'source': 'Synthetic preview usage', 'partial': False}, []
+
+
+web.player_usage_trends = demo_usage
 web.projection_blend = lambda players, **kwargs: ProjectionBlend(dict(SCORES), dict(SCORES), {}, 0)
 web.weekly_boxscore = lambda player, year, week: {
     "state": "Final",
@@ -139,10 +169,14 @@ web.sessions["ui-test"] = web.BrowserSession(
     [MFLLeague("demo", "0001", "Demo League · Test roster")], "ui-test-csrf"
 )
 app = web.app
+web.sessions["ui-test"].emergency_lineup_prompted.add("demo")
 
 
 @app.middleware("http")
 async def test_session(request, call_next):
+    preview_theme = request.query_params.get("preview_theme")
+    if preview_theme in web._THEMES:
+        web.sessions["ui-test"].theme = preview_theme
     request.scope["headers"] = [
         (key, value) for key, value in request.scope["headers"] if key != b"cookie"
     ] + [(b"cookie", b"wp_session=ui-test")]

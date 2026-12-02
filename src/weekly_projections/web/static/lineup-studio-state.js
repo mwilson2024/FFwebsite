@@ -1,0 +1,91 @@
+/* Pure draft state. MFL review and submission remain server-authoritative. */
+((root, factory) => {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.LineupStudioState = api;
+})(typeof window === 'object' ? window : globalThis, () => {
+  const normalize = value => ({'D/ST':'DEF', DST:'DEF', K:'PK'}[value] || value);
+  class Draft {
+    constructor(players, specs, rules = [], savedVisible = true) {
+      this.players = new Map(players.map(p => [p.id, {...p, position:normalize(p.position)}]));
+      this.specs = specs.map(s => ({...s, positions:s.positions.map(normalize)}));
+      this.rules = rules.map(r => ({...r, positions:r.positions.map(normalize)}));
+      this.initial = new Set(players.filter(p => p.current).map(p => p.id));
+      this.selected = new Set(this.initial);
+      this.savedVisible = savedVisible;
+      this.assignment = this.solve(this.selected) || new Map();
+    }
+    eligible(id, index) { return this.players.has(id) && Boolean(this.specs[index]?.positions.includes(this.players.get(id).position)); }
+    protectedMembership(ids) {
+      return [...this.players.values()].every(p => !p.fixed || ids.has(p.id) === this.initial.has(p.id));
+    }
+    withinLimits(ids, full = ids.size === this.specs.length) {
+      return this.rules.every(rule => {
+        const count = [...ids].filter(id => rule.positions.includes(this.players.get(id)?.position)).length;
+        return count <= rule.maximum && (!full || count >= rule.minimum);
+      });
+    }
+    solve(ids, forcedId = null, forcedIndex = null) {
+      if (ids.size > this.specs.length || [...ids].some(id => !this.players.has(id))) return null;
+      const result = new Map();
+      if (forcedId !== null) {
+        if (!this.eligible(forcedId, forcedIndex)) return null;
+        result.set(forcedIndex, forcedId);
+      }
+      const order = this.specs.map((_, i) => i).sort((a,b) => this.specs[a].positions.length - this.specs[b].positions.length || a-b);
+      const place = (id, seen) => {
+        const previous = [...(this.assignment || [])].find(([, value]) => value === id)?.[0];
+        const preferred = previous === undefined ? order : [previous, ...order.filter(i => i !== previous)];
+        for (const index of preferred) {
+          if (index === forcedIndex || seen.has(index) || !this.eligible(id, index)) continue;
+          seen.add(index);
+          if (!result.has(index) || place(result.get(index), seen)) { result.set(index, id); return true; }
+        }
+        return false;
+      };
+      for (const id of [...ids].sort()) if (id !== forcedId && !place(id, new Set())) return null;
+      return result;
+    }
+    get lockUnknown() { return !this.savedVisible && [...this.players.values()].some(p => p.locked); }
+    get valid() { return !this.lockUnknown && this.selected.size === this.specs.length && this.assignment.size === this.selected.size && this.protectedMembership(this.selected) && this.withinLimits(this.selected); }
+    get changes() { return Math.max([...this.selected].filter(id => !this.initial.has(id)).length, [...this.initial].filter(id => !this.selected.has(id)).length); }
+    total(ids = this.selected) {
+      const values = [...ids].map(id => this.players.get(id)?.projection);
+      return values.every(v => typeof v === 'number' && Number.isFinite(v)) ? values.reduce((a,b) => a+b, 0) : null;
+    }
+    preview(index, id) {
+      const player = this.players.get(id), previous = this.assignment.get(index);
+      if (this.lockUnknown || !this.specs[index] || !player || player.fixed || this.selected.has(id) || (previous && this.players.get(previous).fixed)) return null;
+      const next = new Set(this.selected);
+      if (previous) next.delete(previous);
+      next.add(id);
+      if (!this.protectedMembership(next) || !this.withinLimits(next)) return null;
+      // A WR can replace an RB through FLEX reassignment while retaining every
+      // other starter. Slot labels do not change MFL's starter/bench membership.
+      const assignment = (this.eligible(id, index) ? this.solve(next, id, index) : null) || this.solve(next);
+      return assignment ? {selected:next, assignment, previous, added:id} : null;
+    }
+    replace(index, id) {
+      const next = this.preview(index, id);
+      if (!next) return false;
+      this.selected = next.selected; this.assignment = next.assignment;
+      return true;
+    }
+    bench(id) {
+      if (this.lockUnknown || !this.selected.has(id) || this.players.get(id)?.fixed) return false;
+      const next = new Set(this.selected); next.delete(id);
+      const assignment = this.solve(next);
+      if (!assignment) return false;
+      this.selected = next; this.assignment = assignment; return true;
+    }
+    apply(ids) {
+      const next = new Set(ids);
+      if (this.lockUnknown || !this.protectedMembership(next) || !this.withinLimits(next)) return false;
+      const assignment = this.solve(next);
+      if (!assignment) return false;
+      this.selected = next; this.assignment = assignment; return true;
+    }
+    reset() { this.selected = new Set(this.initial); this.assignment = this.solve(this.selected) || new Map(); }
+  }
+  return {Draft, normalize};
+});

@@ -22,4 +22,6 @@
   {% include '_navigation.html' %}
 </header>
 {% set assistant_widget_league = league %}
+{% if not inline_assistant|default(false) %}
 {% include '_assistant_widget.html' %}
+{% endif %}

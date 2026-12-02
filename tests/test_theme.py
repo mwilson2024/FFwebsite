@@ -6,7 +6,7 @@ import pytest
 def test_all_pages_load_their_requested_theme_last():
     templates = Path(__file__).resolve().parents[1] / 'src/weekly_projections/web/templates'
     pages = [p for p in templates.glob('*.html') if '<!doctype html>' in p.read_text(encoding='utf-8').lower()]
-    assert len(pages) == 26
+    assert len(pages) == 27
     for page in pages:
         source = page.read_text(encoding='utf-8')
         assert "{% include '_theme_assets.html' %}" in source, page.name
@@ -15,6 +15,8 @@ def test_all_pages_load_their_requested_theme_last():
         expected = (
             '/static/broadcast-timeline.css?v=20261119-bench-compact'
             if page.name == 'scores.html'
+            else '/static/lineup-studio.css?v=20261202-approved-workspace4'
+            if page.name == 'lineup_studio.html'
             else '/static/themes.css?v=20261014-context-widget'
         )
         assert soup.select('link[rel="stylesheet"]')[-1]['href'] == expected, page.name

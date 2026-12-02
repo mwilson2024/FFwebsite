@@ -107,6 +107,12 @@ def lineup_slots(settings: MFLLineupSettings) -> list[dict]:
     return slots
 
 
+def lineup_constraints(settings: MFLLineupSettings) -> list[dict]:
+    """Expose the same min/max groups for browser draft validation."""
+    return [{"positions": sorted(_position_tokens(rule.name)),
+             "minimum": rule.minimum, "maximum": rule.maximum} for rule in settings.rules]
+
+
 def assign_lineup_slots(players: Iterable[MFLPlayer], settings: MFLLineupSettings) -> list[tuple[str, MFLPlayer | None]]:
     slots = lineup_slots(settings)
     selected = sorted(players, key=lambda player: player.id)

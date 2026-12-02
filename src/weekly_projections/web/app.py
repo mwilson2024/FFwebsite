@@ -58,6 +58,7 @@ from weekly_projections.lineup import (
     assign_lineup_slots,
     injury_replacement_plan,
     lineup_slots,
+    lineup_constraints,
     lineup_is_legal,
     recommend_lineup,
 )
@@ -81,6 +82,7 @@ from weekly_projections.insights import (
 from weekly_projections.roster_planner import build_roster_plan, load_nfl_schedule
 from weekly_projections.waiver_optimizer import WaiverQueue
 from weekly_projections.live_stats import weekly_boxscore, weekly_touchdown_clips, scoring_components
+from weekly_projections.usage_trends import add_verified_recent_scores, player_usage_trends
 from weekly_projections.recommendations import PlayerRecommendation, build_player_board
 from weekly_projections.defense_streaming import TALENT_SOURCE_URL, TALENT_SOURCE_DATE
 from weekly_projections.weekly_advisory import WeeklyAdvisoryCache, plan_context, weekly_cycle
@@ -8148,11 +8150,13 @@ def sync_lineup_from_mfl(
     league: str = Form(...),
     week: int = Form(...),
     csrf_token: str = Form(...),
+    view: str = Form(""),
 ):
     """Refresh only the MFL lineup week the owner is currently viewing."""
     current = _require_session(request)
     _check_csrf(current, csrf_token)
     selected = _league(current, league)
+    view_query = {"view": view} if view in {"classic", "studio"} else {}
     if not 1 <= week <= 18:
         raise HTTPException(status_code=400, detail="Choose a valid week")
 
@@ -8188,6 +8192,7 @@ def sync_lineup_from_mfl(
             "week": week,
             "error": str(error)[:300],
             "ref": request.state.error_reference,
+            **view_query,
         })
         return RedirectResponse(f"/lineup?{query}", status_code=303)
 
@@ -8203,7 +8208,7 @@ def sync_lineup_from_mfl(
         week=week,
         matchup_count=len(live.matchups),
     )
-    query = urlencode({"league": selected.id, "week": week, "synced": "1"})
+    query = urlencode({"league": selected.id, "week": week, "synced": "1", **view_query})
     return RedirectResponse(f"/lineup?{query}", status_code=303)
 
 
@@ -8215,11 +8220,14 @@ def lineup_page(
     emergency: str = "",
     synced: str = "",
     week: int | None = None,
+    view: str = "studio",
 ):
     current = _session(request)
     if not current:
         return RedirectResponse("/", status_code=303)
     selected = _league(current, league)
+    if view not in {"classic", "studio"}:
+        raise HTTPException(status_code=400, detail="Choose the lineup editor or Lineup Studio")
     client = _client(current, selected)
     api_error: str | None = error[:300] or None
     requested_week = week if week is not None else current.selected_week
@@ -8269,13 +8277,16 @@ def lineup_page(
         _set_selected_week(current, week)
     return templates.TemplateResponse(
         request=request,
-        name="lineup.html",
+        name="lineup_studio.html" if view == "studio" else "lineup.html",
         context={
             "session": current,
+            "lineup_view": view,
             "league": selected,
             "week": week,
             "recommendation": recommendation,
-            "slot_specs": lineup_slots(settings) if settings else [],
+            "slot_specs": sorted(lineup_slots(settings), key=lambda slot: slot["label"] in {"DEF", "DST", "D/ST"}) if settings else [],
+            "lineup_constraints": lineup_constraints(settings) if settings else [],
+            "studio_initial_slots": sorted(assign_lineup_slots((item.player for item in recommendation.players if item.currently_starting), settings), key=lambda pair: pair[0] in {"DEF", "DST", "D/ST"}) if recommendation and settings else [],
             "current_slots": {player.id: slot for slot,player in assign_lineup_slots((item.player for item in recommendation.players if item.currently_starting), settings) if player} if recommendation and settings else {},
             "lineup_visible": getattr(client, "lineup_visible", True),
             "games": getattr(client, "week_games", {}),
@@ -8307,6 +8318,31 @@ def lineup_page(
             "error": api_error,
         },
     )
+
+
+@app.get("/api/lineup-usage")
+def lineup_usage(request: Request, league: str, week: int, players: str):
+    current = _require_session(request)
+    selected = _league(current, league)
+    ids = list(dict.fromkeys(players.split(",")))
+    if not 1 <= week <= 18 or len(ids) > 64 or any(not value or len(value) > 32 for value in ids):
+        raise HTTPException(status_code=400, detail="Choose a valid week and player list")
+    # The page has already loaded the public player catalog. Reuse it instead
+    # of fetching the MFL roster again for optional usage context.
+    known = [current.player_catalog[value] for value in ids if value in current.player_catalog]
+    if week == 1 or not known:
+        return {"players": {}, "source": "nflverse", "partial": False}
+    result, failures = player_usage_trends(known, year=current.year, before_week=week)
+    reports = {}
+    with current.read_lock:
+        for score_week in range(max(1, week - 5), week):
+            cached = current.read_cache.get(f"{current.year}:{selected.id}:report:player-scores:week-{score_week}")
+            if cached and isinstance(cached[1], dict):
+                reports[score_week] = cached[1]
+    add_verified_recent_scores(result, reports)
+    for source, error in failures:
+        _log_provider_error_once(current, selected.id, f"lineup_usage_{source}_unavailable", error, window=1800)
+    return result
 
 
 @app.get("/api/multi-scores/{league_id}")
@@ -8367,7 +8403,7 @@ def multi_scores_league(request: Request, league_id: str, week: int | None = Non
 
 
 @app.get("/scores", response_class=HTMLResponse)
-def scores_page(request: Request, league: str, week: int | None = None, matchup: str = "", view: str = "matchup"):
+def scores_page(request: Request, league: str, week: int | None = None, matchup: str = "", view: str = "timeline"):
     current = _session(request)
     if not current:
         return RedirectResponse("/", status_code=303)

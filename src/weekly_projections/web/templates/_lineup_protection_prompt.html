@@ -1,0 +1,14 @@
+    {% if not emergency_prompt_answered %}
+    <section class="emergency-lineup-setting emergency-lineup-question" id="emergency-lineup" aria-labelledby="emergency-lineup-question-title">
+      <div><span class="card-kicker">ONE-TIME QUESTION</span><h2 id="emergency-lineup-question-title">Turn on emergency lineup protection for {{ league.name }}?</h2><p>Fantasy HQ checks at 60, 30, and 5 minutes before kickoff. At five minutes it can replace only an unlocked saved starter who is still listed Out or Inactive.</p></div>
+      <form method="post" action="/preferences/emergency-lineup" class="emergency-lineup-choice">
+        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+        <input type="hidden" name="league" value="{{ league.id }}">
+        <input type="hidden" name="week" value="{{ week or 1 }}">
+        <input type="hidden" name="replacement_mode" value="projection">
+        <button type="submit" name="decision" value="yes" class="editor-primary">Yes, protect my lineup</button>
+        <button type="submit" name="decision" value="no" class="secondary-button">No, not now</button>
+      </form>
+      <p class="editor-note">You can change this later at the bottom of this page. Every healthy starter remains untouched and an MFL write is attempted only once.</p>
+    </section>
+    {% endif %}

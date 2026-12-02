@@ -1,0 +1,18 @@
+    {% if emergency_prompt_answered %}
+    <section class="emergency-lineup-setting emergency-lineup-bottom" id="emergency-lineup" aria-labelledby="emergency-lineup-setting-title">
+      <div><span class="card-kicker">PREGAME SAFEGUARD</span><h2 id="emergency-lineup-setting-title">Emergency Out/Inactive replacement</h2><p>60- and 30-minute checks alert only. At five minutes, this can submit one legal replacement without another review.</p></div>
+      <form method="post" action="/preferences/emergency-lineup" class="emergency-lineup-settings-form">
+        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+        <input type="hidden" name="league" value="{{ league.id }}">
+        <input type="hidden" name="week" value="{{ week or 1 }}">
+        <label class="emergency-enabled-choice"><input type="checkbox" name="enabled" value="1" {% if emergency_auto_enabled %}checked{% endif %}> Allow silent five-minute replacement for this league</label>
+        <fieldset class="emergency-mode-options"><legend>How should Fantasy HQ choose the replacement?</legend><label><input type="radio" name="replacement_mode" value="projection" {% if emergency_replacement_mode != 'priority' %}checked{% endif %}> Highest MFL projection</label><label><input type="radio" name="replacement_mode" value="priority" {% if emergency_replacement_mode == 'priority' %}checked{% endif %}> My player priority</label></fieldset>
+        <div class="emergency-priority-editor" data-emergency-priority {% if emergency_replacement_mode != 'priority' %}hidden{% endif %}>
+          <div><strong>Preferred replacement order</strong><p>Use the arrow buttons to rank your current bench. Fantasy HQ may move an unlocked starter between legal position and FLEX slots to fit your preferred replacement, but every healthy starter stays in the lineup. Locked, unavailable, and illegal players are skipped automatically. New or unlisted players fall back to MFL projection order.</p></div>
+          {% if emergency_priority_players %}<ol>{% for item in emergency_priority_players %}<li data-priority-player><input type="hidden" name="priority_ids" value="{{ item.player.id }}"><span><b>{{ item.player.name }}</b><small>{{ item.player.position }} · {{ item.player.team }}{% if item.projection is not none %} · {{ '%.1f'|format(item.projection) }} projected{% endif %}</small></span><span class="priority-order-actions"><button type="button" data-priority-up aria-label="Move {{ item.player.name }} up">↑</button><button type="button" data-priority-down aria-label="Move {{ item.player.name }} down">↓</button></span></li>{% endfor %}</ol>{% else %}<p>No bench players are currently available to rank.</p>{% endif %}
+        </div>
+        <button type="submit" class="secondary-button">Save safeguard choices</button>
+      </form>
+      <p class="editor-note"><strong>Strict limit:</strong> only an unlocked saved starter listed Out or Inactive can be removed. Every healthy starter stays put, and the write is attempted once with no retry.</p>
+    </section>
+    {% endif %}

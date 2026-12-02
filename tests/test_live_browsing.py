@@ -77,14 +77,14 @@ def test_other_matchup_selection_loads_its_players_and_keeps_week(monkeypatch):
     monkeypatch.setattr(web,'_client',lambda *a:mfl)
     monkeypatch.setattr(web,'sessions',{'test':web.BrowserSession('fake',2026,[MFLLeague('1','0001','League')],'csrf')})
     client = TestClient(web.app); client.cookies.set('wp_session','test')
-    page = client.get('/scores?league=1&week=1&matchup=1')
+    page = client.get('/scores?league=1&week=1&view=matchup&matchup=1')
     assert page.status_code == 200 and 'Player 3' in page.text and 'Player 1' not in page.text
     assert 'data-live-refresh="0"' in page.text
     assert 'matchup=1' in page.text
     all_scores = client.get('/scores?league=1&week=1&view=all')
     assert 'ALL LEAGUE SCORES' in all_scores.text
     assert 'Team 1' in all_scores.text and 'Team 4' in all_scores.text
-    assert 'View box score' in all_scores.text and 'name="view" value="all"' in all_scores.text
+    assert 'View matchup' in all_scores.text and 'name="view" value="all"' in all_scores.text
     assert 'class="matchup-arena"' not in all_scores.text
     multi_page = client.get('/scores?league=1&view=multi')
     assert multi_page.status_code == 200
@@ -101,8 +101,8 @@ def test_other_matchup_selection_loads_its_players_and_keeps_week(monkeypatch):
     assert multi['matchups'][0]['is_own_matchup'] is True
     assert multi['matchups'][1]['is_own_matchup'] is False
     assert client.get('/scores?league=1&week=1&view=unknown').status_code == 400
-    assert 'Player 1' in client.get('/scores?league=1&week=1&matchup=').text
-    assert 'unavailable for this week' in client.get('/scores?league=1&week=1&matchup=9').text
+    assert 'Player 1' in client.get('/scores?league=1&week=1&view=matchup&matchup=').text
+    assert 'unavailable for this week' in client.get('/scores?league=1&week=1&view=matchup&matchup=9').text
     # Gate reads only NFL status; it never fetches fantasy scoring.
     monkeypatch.setattr(mfl,'live_scoring',lambda **k:pytest.fail('Gate fetched scores'))
     assert client.get('/api/live-window?league=1&week=1').json()['active'] is False

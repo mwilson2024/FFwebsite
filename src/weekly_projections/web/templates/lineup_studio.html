@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="csrf-token" content="{{ session.csrf_token }}">
+  <title>{{ league.name }} · Lineup</title>
+  <link rel="stylesheet" href="/static/app.css?v=20260915-matchup-context">
+  <link rel="stylesheet" href="/static/workspace.css?v=2">
+  <link rel="stylesheet" href="/static/fantasy.css?v=20261102-mobile-density">
+  <script src="/static/diagnostics.js" defer></script>
+  <script src="/static/app.js?v=20261116-pulse-current-window" defer></script>
+  {% include '_theme_assets.html' %}
+  <link rel="stylesheet" href="/static/lineup-studio.css?v=20261202-approved-workspace4">
+  <script src="/static/lineup-studio-state.js?v=20261202-approved-workspace" defer></script>
+  <script src="/static/lineup-studio.js?v=20261202-approved-workspace" defer></script>
+</head>
+<body class="lineup-studio-page">
+  {% set active_tool = 'lineup' %}{% set inline_assistant = true %}{% include '_league_header.html' %}
+  <main id="main-content" class="studio-shell">
+    {% include '_lineup_tabs.html' %}
+    {% if is_ui_preview %}<p class="studio-preview-note">DESIGN PREVIEW · Sample players and statistics. No MFL account is connected.</p>{% endif %}
+    <header class="studio-heading">
+      <div><p class="studio-eyebrow">YOUR TEAM. YOUR CALL.</p><h1>Build your starting lineup.</h1><p>Compare your roster. Choose your starters. Review every change.</p></div>
+      <div class="studio-heading-actions">
+        <form method="get" action="/lineup" class="studio-week"><input type="hidden" name="league" value="{{ league.id }}"><input type="hidden" name="view" value="studio"><label for="studio-week">Scoring week</label><div><select name="week" id="studio-week">{% for number in range(1,19) %}<option value="{{ number }}" {% if number == week %}selected{% endif %}>Week {{ number }}</option>{% endfor %}</select><button type="submit">View</button></div></form>
+        <form method="post" action="/lineup/sync" class="lineup-sync-form"><input type="hidden" name="csrf_token" value="{{ session.csrf_token }}"><input type="hidden" name="league" value="{{ league.id }}"><input type="hidden" name="week" value="{{ week or 1 }}"><button type="submit">Sync Week {{ week or 1 }} with MFL</button><small>Only this league and week</small></form>
+      </div>
+    </header>
+    {% if error %}<div class="error" role="alert">{{ error }}{% include '_error_reference.html' %}</div>{% endif %}
+    {% if lineup_synced %}<div class="success" role="status">Week {{ week }} was refreshed directly from MFL.</div>{% endif %}
+    {% if emergency_message %}<div class="success" role="status">Emergency lineup protection is now {{ 'on' if emergency_message == 'enabled' else 'off' }} for this league.</div>{% endif %}
+    {% include '_lineup_protection_prompt.html' %}
+    {% if recommendation and settings %}
+    {% if not recommendation.used_league_rules %}<p class="warning">MFL lineup rules are incomplete. Best-lineup suggestions are unavailable; MFL will validate your reviewed selection.</p>{% endif %}
+    <form id="studio-form" method="post" action="/lineup/preview" data-slot-specs='{{ slot_specs|tojson }}' data-lineup-rules='{{ lineup_constraints|tojson }}' data-saved-visible="{{ 'true' if lineup_visible else 'false' }}" data-mobile-view="starters">
+      <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}"><input type="hidden" name="league_id" value="{{ league.id }}"><input type="hidden" name="week" value="{{ week }}">
+      <section class="studio-summary" aria-label="Lineup draft summary">
+        <div><span>Projected total</span><strong id="studio-projection">{{ '%.1f'|format(recommendation.current_projection) }}<small> pts</small></strong></div>
+        <div><span>Starters</span><strong><b id="studio-count">{{ recommendation.current_starters|length }}</b><small> / {{ settings.starter_count }}</small></strong></div>
+        <div><span>Draft edge</span><strong id="studio-gain">+0.0<small> pts</small></strong></div>
+        <div class="studio-summary-state"><strong id="studio-draft-status">{{ 'Saved on MFL' if lineup_visible else 'New draft' }}</strong><small>Changes stay in your draft until reviewed.</small></div>
+      </section>
+      <div class="studio-mobile-tabs" aria-label="Mobile roster view"><button type="button" data-studio-tab="starters" aria-pressed="true">Starters <span data-studio-starter-count>{{ recommendation.current_starters|length }}</span></button><button type="button" data-studio-tab="bench" aria-pressed="false">Bench <span data-studio-bench-count>{{ recommendation.players|length - recommendation.current_starters|length }}</span></button></div>
+      <div class="studio-workspace">
+        <section class="studio-pool" aria-labelledby="studio-pool-title">
+          <header class="studio-panel-heading"><h2 id="studio-pool-title">Your roster <span>{{ recommendation.players|length }} players</span></h2><small>MFL league-scored points</small></header>
+          <div class="studio-filters" aria-label="Roster filters"><div id="studio-filters"><button type="button" data-studio-filter="all" aria-pressed="true">All</button><button type="button" data-studio-filter="bench" aria-pressed="false">Bench</button>{% for position in ['QB','RB','WR','TE','PK','DEF'] %}<button type="button" data-studio-filter="{{ position }}" aria-pressed="false">{{ position }}</button>{% endfor %}</div></div>
+          <p class="studio-pool-help" id="studio-pool-help" aria-live="polite">Choose a starter slot on the right, then a replacement from your roster.</p>
+          <div class="studio-roster" id="studio-roster">
+            <table class="studio-roster-table"><caption class="sr-only">Roster projections, recent scoring and matchup context</caption><thead><tr><th scope="col">Player</th><th scope="col" class="studio-matchup-column">Matchup</th><th scope="col" class="numeric">Proj</th><th scope="col" class="numeric studio-recent-column">Last 3<small>verified games</small></th><th scope="col" class="numeric studio-median-column">Median<small>recent {{ median_window or 5 }}W</small></th><th scope="col"><span class="sr-only">Lineup action</span></th></tr></thead><tbody>
+            {% for item in recommendation.players %}{% set player = item.player %}{% set game = games.get(player.team, {}) %}{% set strength = opponent_strength.get(player.id) %}
+            <tr class="studio-player" data-studio-player data-player-id="{{ player.id }}" data-name="{{ player.name }}" data-position="{{ player.position|upper }}" data-team="{{ player.team }}" data-opponent="{{ game.get('opponent', 'BYE' if schedule_complete else 'Schedule unavailable') }}" data-projection="{{ item.projection if item.projection is not none else '' }}" data-current="{{ 'true' if item.currently_starting else 'false' }}" data-recommended="{{ 'true' if item.recommended_start else 'false' }}" data-fixed="{{ 'true' if item.locked or item.roster_status in ['IR','TS'] else 'false' }}" data-game-locked="{{ 'true' if item.locked else 'false' }}" data-reserve="{{ item.roster_status if item.roster_status in ['IR','TS'] else '' }}" data-emergency="{{ 'true' if emergency_plan and player.id in emergency_plan.starter_ids else 'false' }}">
+              <td class="studio-player-top">{% include '_player_identity.html' %}<div class="studio-player-tags"><span data-studio-status>{{ 'Starting' if item.currently_starting else 'Bench' }}</span>{% if item.injury %}<span class="studio-injury">{{ item.injury.status }}</span>{% endif %}{% if item.locked %}<span>Locked</span>{% elif item.roster_status in ['IR','TS'] %}<span>{{ item.roster_status }}</span>{% endif %}</div><div data-studio-usage class="studio-usage">Usage loading…</div><small data-studio-edge></small></td>
+              <td class="studio-matchup-column"><span>{{ game.get('opponent','BYE' if schedule_complete else '—') }}</span><small>{% if game.get('final') %}Final{% elif item.locked %}Game locked{% elif game.get('kickoff') %}<time data-kickoff="{{ game.kickoff }}">Scheduled</time>{% else %}{{ 'Bye week' if schedule_complete else 'Schedule unavailable' }}{% endif %}</small>{% if strength %}<small>{{ strength.label }} · #{{ strength.rank }}/{{ strength.teams }}</small>{% endif %}</td>
+              <td class="numeric studio-player-projection">{{ '%.1f'|format(item.projection) if item.projection is not none else '—' }}<small>proj</small></td>
+              <td class="numeric studio-recent-column"><span data-studio-recent>—</span><small data-studio-recent-count>Loading</small></td>
+              <td class="numeric studio-median-column">{{ '%.1f'|format(median_scores[player.id]) if median_scores.get(player.id) is not none else '—' }}</td>
+              <td class="studio-action-cell"><button type="button" data-studio-add {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>Choose slot</button><details class="studio-player-actions"><summary aria-label="Actions for {{ player.name }}">⋯</summary><div><button type="button" data-studio-bench="{{ player.id }}" {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>Move to bench</button><button type="button" data-player-card="{{ player.id }}" data-league="{{ league.id }}" data-week="{{ week }}">Player details</button></div></details><input hidden type="checkbox" name="starter_ids" value="{{ player.id }}" {% if item.currently_starting %}checked{% endif %} {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>{% if item.locked and item.currently_starting %}<input type="hidden" name="starter_ids" value="{{ player.id }}">{% endif %}</td>
+            </tr>{% endfor %}
+            </tbody></table>
+          </div>
+          <p id="studio-no-results" class="studio-empty" hidden>No players match this filter.</p>
+          <p class="studio-data-note">{{ projection_source }}. Recent game averages use only cached MFL points with verified appearances; missing data stays unavailable. <span id="studio-usage-status" role="status">Loading optional usage context…</span></p>
+        </section>
+        <aside class="studio-lineup" aria-labelledby="studio-lineup-title">
+          <header class="studio-panel-heading"><h2 id="studio-lineup-title">Your starters</h2><small>Week {{ week }}</small></header><div class="studio-slots-head" aria-hidden="true"><span>Slot / player</span><span>Projected</span></div>
+          <div class="studio-slots" id="studio-slots" aria-label="Starter slots">{% for label, player in studio_initial_slots %}<article class="studio-slot" {% if not player %}data-empty-slot{% endif %}><span class="studio-slot-label">{{ label }}</span><strong>{{ player.name if player else 'Open starter slot' }}</strong></article>{% endfor %}</div>
+          <p class="studio-instruction" id="studio-instruction" role="status" aria-live="polite">Select a starter slot to explore eligible replacements.</p>
+          <div class="studio-lineup-actions"><button type="button" id="studio-best" {% if not recommendation.used_league_rules %}disabled{% endif %}>Suggest best lineup</button>{% if emergency_plan %}<button type="button" id="studio-emergency">Apply Out/Inactive replacements</button>{% endif %}</div>
+          <details class="studio-rules"><summary>League rules &amp; scoring</summary><p>{% for rule in settings.rules %}{{ rule.name }}: {{ rule.minimum }}–{{ rule.maximum }}{% if not loop.last %} · {% endif %}{% endfor %}</p><p>Player ownership and kickoff locks are checked again before submission.</p></details>
+        </aside>
+      </div>
+      <footer class="studio-review"><div><p id="studio-validation" role="status" aria-live="polite">Checking your saved starters…</p><small>Your changes stay in this draft until you review and confirm with MFL.</small></div><div class="studio-review-actions"><button type="button" id="studio-reset">Discard edits</button><button type="submit" id="studio-review" disabled>Review lineup <span aria-hidden="true">→</span></button></div></footer>
+    </form>
+    <noscript><p class="warning">This editor needs JavaScript. <a href="/lineup?league={{ league.id }}&amp;week={{ week }}&amp;view=classic">Open the classic lineup editor</a>.</p></noscript>
+    {% endif %}
+    <div class="studio-assistance">{% set assistant_widget_league = league %}{% include '_assistant_widget.html' %}</div>
+    {% include '_lineup_protection_settings.html' %}
+  </main>
+  <dialog id="studio-picker" aria-labelledby="studio-picker-title"><div class="studio-sheet-handle" aria-hidden="true"></div><header><div><p class="studio-eyebrow" id="studio-picker-slot">LINEUP REPLACEMENT</p><h2 id="studio-picker-title">Who gets the start?</h2></div><button type="button" id="studio-picker-close" aria-label="Close replacements">×</button></header><p id="studio-picker-current"></p><div id="studio-picker-list"></div><p class="studio-data-note">Changes stay in your draft. MFL validates the reviewed lineup before submission.</p></dialog>
+  {% include '_player_card.html' %}
+</body>
+</html>
