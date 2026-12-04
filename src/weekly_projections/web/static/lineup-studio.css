@@ -67,7 +67,9 @@ html[data-theme] .lineup-studio-page .studio-slot-select { display:flex; align-i
 .lineup-studio-page .studio-slot-select small { display:block; font-size:10px; color:var(--site-muted); margin-top:4px; }
 .lineup-studio-page .studio-slot-points { text-align:right; font-size:16px; font-weight:700; font-variant-numeric:tabular-nums; }
 .lineup-studio-page .studio-slot-points small { display:block; font-size:10px; color:var(--site-muted); font-weight:400; }
-html[data-theme] .lineup-studio-page .studio-slot-swap { min-height:44px; padding:6px; font-size:11px; }
+.lineup-studio-page .studio-slot-menu>summary { display:grid; place-items:center; min-height:44px; padding:4px; border:1px solid var(--site-line); border-radius:8px; font-size:11px; white-space:nowrap; }
+.lineup-studio-page .studio-slot-menu>div { bottom:100%; }
+.lineup-studio-page .studio-slot-menu[data-direction=down]>div { top:100%; bottom:auto; }
 .lineup-studio-page .studio-slot-locked { text-align:center; font-size:10px; color:var(--site-muted); }
 .lineup-studio-page .studio-instruction { margin:0; padding:13px 15px; font-size:12px; color:var(--site-muted); }
 .lineup-studio-page .studio-lineup-actions { display:flex; flex-wrap:wrap; gap:7px; padding:0 15px 15px; }
@@ -77,7 +79,7 @@ html[data-theme] .lineup-studio-page .studio-slot-swap { min-height:44px; paddin
 .lineup-studio-page .studio-review p { margin:0 0 5px; font-size:13px; }
 .lineup-studio-page .studio-review small { color:var(--site-muted); font-size:11px; }
 .lineup-studio-page .studio-review-actions { display:flex; align-items:center; gap:8px; }
-html[data-theme] .lineup-studio-page #studio-review { min-height:44px; background:var(--site-accent); color:var(--site-on-accent); border-color:var(--site-accent); font-weight:700; white-space:nowrap; }
+html[data-theme] .lineup-studio-page #studio-form [data-studio-review] { min-height:44px; background:var(--site-accent); color:var(--site-on-accent); border-color:var(--site-accent); font-weight:700; white-space:nowrap; }
 .lineup-studio-page .studio-mobile-tabs { display:none; }
 .lineup-studio-page #studio-picker { width:min(480px,calc(100vw - 32px)); max-height:85dvh; padding:20px; border:1px solid var(--site-line); border-radius:18px; background:var(--site-panel); color:var(--site-text); }
 .lineup-studio-page #studio-picker::backdrop { background:#0009; }
@@ -113,6 +115,7 @@ html[data-theme] .lineup-studio-page .studio-slot-select { justify-content:flex-
   .lineup-studio-page .studio-summary { padding:13px; gap:12px; justify-content:space-between; margin-bottom:10px; }
   .lineup-studio-page .studio-summary>div>strong { font-size:23px; }
   .lineup-studio-page .studio-summary .studio-summary-state { display:none; }
+  .lineup-studio-page .studio-summary-review { width:100%; }
   .lineup-studio-page .studio-workspace { display:block; }
   .lineup-studio-page .studio-mobile-tabs { display:flex; border-bottom:1px solid var(--site-line); margin-bottom:9px; }
   html[data-theme] .lineup-studio-page .studio-mobile-tabs button { flex:1; border:0; border-bottom:3px solid transparent; border-radius:0; background:transparent; color:var(--site-muted); }

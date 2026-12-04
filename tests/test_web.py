@@ -2346,6 +2346,21 @@ def test_lineup_page_shows_start_sit_recommendations(monkeypatch) -> None:
     assert 'id="studio-search"' not in studio.text
     assert client.get("/lineup?league=11111&view=unknown").status_code == 400
 
+    from dataclasses import replace
+    from bs4 import BeautifulSoup
+    saved_starter = replace(recommendation.players[0], player=MFLPlayer("locked", "Saved Starter", "WR", "DET"), currently_starting=True, locked=True)
+    recommendation = replace(recommendation, players=(saved_starter, *recommendation.players), current_starters=frozenset({"locked"}), current_projection=14.2)
+    markup = BeautifulSoup(client.get("/lineup?league=11111&week=1").text, "html.parser")
+    assert markup.select_one('[data-player-id="locked"]').has_attr("hidden")
+    assert not markup.select_one('[data-player-id="p1"]').has_attr("hidden")
+    form = markup.select_one('#studio-form')
+    assert form["action"] == "/lineup/preview"
+    assert form.select_one('input[type="hidden"][name="starter_ids"][value="locked"]')
+    assert form.select_one('.studio-summary [data-studio-review]')["type"] == "submit"
+    assert len(form.select('[data-studio-review]')) == 2
+    assert "Your bench" in markup.get_text()
+    assert not markup.select('[data-studio-filter="bench"]')
+
     current = web_app.sessions[session_id]
     current.emergency_lineup_prompted.add(league.id)
     current.emergency_lineup_modes[league.id] = "priority"

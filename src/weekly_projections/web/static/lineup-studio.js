@@ -3,6 +3,7 @@
   if (!form || !window.LineupStudioState) return;
   const {Draft, normalize} = window.LineupStudioState;
   const rows = [...form.querySelectorAll('[data-studio-player]')];
+  const reviewButtons = [...form.querySelectorAll('[data-studio-review]')];
   const byId = new Map(rows.map(row => [row.dataset.playerId, row]));
   const check = row => row.querySelector('input[type="checkbox"]');
   const make = (tag, className, text) => {
@@ -105,11 +106,21 @@
       select.append(copy); select.addEventListener('click',()=>{ selectSlot(index); if (mobile.matches) showPicker(index,select); });
       const score = make('span','studio-slot-points',formatted(points(id))); score.append(make('small','','proj'));
       slot.append(select,score);
-      if (player?.fixed) slot.append(make('span','studio-slot-locked',row.dataset.reserve || 'Locked'));
-      else {
-        const swap = make('button','studio-slot-swap','Swap'); swap.type='button'; swap.disabled=draft.lockUnknown;
-        swap.setAttribute('aria-label',`Swap ${name(id)}`); swap.addEventListener('click',()=>showPicker(index,swap)); slot.append(swap);
+      const menu = make('details','studio-player-actions studio-slot-menu');
+      menu.dataset.direction=index<2?'down':'up';
+      const summary = make('summary','',player?.fixed ? '⋯' : 'Swap ⋯');
+      summary.setAttribute('aria-label',`Actions for ${name(id)}`);
+      const actions = make('div');
+      const swap = make('button','','Choose replacement'); swap.type='button'; swap.disabled=Boolean(player?.fixed)||draft.lockUnknown;
+      swap.addEventListener('click',()=>{menu.open=false;showPicker(index,summary);}); actions.append(swap);
+      if (row) {
+        const bench = make('button','','Move to bench'); bench.type='button'; bench.disabled=Boolean(player.fixed)||draft.lockUnknown;
+        bench.addEventListener('click',()=>{if(draft.bench(id)){render();say(`${name(id)} moved to the bench in your draft. Fill the open slot before review.`);slots.querySelector(`[data-slot-select="${index}"]`)?.focus({preventScroll:true});}});
+        const details = make('button','','Player details'); details.type='button';
+        details.addEventListener('click',()=>{menu.open=false;row.querySelector('[data-player-card]').click();});
+        actions.append(bench,details);
       }
+      menu.append(summary,actions); slot.append(menu);
       slot.draggable=Boolean(row&&!player.fixed);
       slot.addEventListener('dragstart',e=>{if(!slot.draggable){e.preventDefault();return;}e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move';});
       slot.addEventListener('dragover',e=>{ if (player?.fixed) return; e.preventDefault(); slot.classList.add('selected'); });
@@ -117,7 +128,7 @@
       slot.addEventListener('drop',e=>{ e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); if (byId.has(id)) replace(id,index); });
       slots.append(slot);
     });
-    $('#studio-review').disabled = !draft.valid;
+    reviewButtons.forEach(button=>{button.disabled = !draft.valid;});
     $('#studio-count').textContent = String(draft.selected.size);
     const total = draft.total(), saved = draft.total(draft.initial);
     $('#studio-projection').textContent = `${formatted(total)}${total === null ? '' : ' pts'}`;
@@ -134,8 +145,8 @@
     rows.forEach(row => {
       const id=row.dataset.playerId, p=draft.players.get(id), selected=draft.selected.has(id);
       check(row).checked=selected;
-      const mode=mobile.matches?'bench':filter;
-      row.hidden = mode==='bench' ? selected : mode==='all' ? false : normalize(row.dataset.position)!==mode;
+      const mode=mobile.matches?'all':filter;
+      row.hidden = selected || (mode!=='all' && normalize(row.dataset.position)!==mode);
       if (!row.hidden) visible++;
       row.querySelector('[data-studio-status]').textContent=selected?'Starting':'Bench';
       row.classList.toggle('is-starting',selected);
@@ -184,7 +195,7 @@
   $('#studio-picker-close').addEventListener('click',()=>picker.close());
   picker.addEventListener('close',()=>{if(pickerOrigin?.isConnected)pickerOrigin.focus({preventScroll:true});});
   picker.addEventListener('click',e=>{if(e.target===picker){const r=picker.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)picker.close();}});
-  form.addEventListener('submit',e=>{if(!draft.valid){e.preventDefault();say('Choose a legal lineup before reviewing.');return;}$('#studio-review').disabled=true;$('#studio-review').textContent='Checking lineup…';});
+  form.addEventListener('submit',e=>{if(!draft.valid){e.preventDefault();say('Choose a legal lineup before reviewing.');return;}reviewButtons.forEach(button=>{button.disabled=true;button.textContent='Checking lineup…';});});
   mobile.addEventListener('change',()=>{if(picker.open)picker.close();render();});
   render();
   if (draft.lockUnknown) say('MFL has not exposed the locked players’ saved status. Sync before editing.');

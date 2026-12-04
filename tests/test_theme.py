@@ -15,7 +15,7 @@ def test_all_pages_load_their_requested_theme_last():
         expected = (
             '/static/broadcast-timeline.css?v=20261119-bench-compact'
             if page.name == 'scores.html'
-            else '/static/lineup-studio.css?v=20261202-approved-workspace4'
+            else '/static/lineup-studio.css?v=20261204-bench-review2'
             if page.name == 'lineup_studio.html'
             else '/static/themes.css?v=20261014-context-widget'
         )

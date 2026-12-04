@@ -468,7 +468,9 @@ supports manifest shortcuts. A true iPhone Home Screen widget is not a web/PWA
 feature; that would require a separately shipped native iOS app and WidgetKit
 extension. The signed-in Home screen remains the private, one-tap score surface.
 
-The default lineup editor places the roster beside legal starter slots on desktop.
+The default lineup editor places the bench beside legal starter slots on desktop.
+Starting players appear only on the right; swaps immediately update both panes.
+Review & submit beside the projected total opens the same review as the bottom control.
 On mobile, Starters and Bench tabs share a full-width replacement picker. Legal
 FLEX reassignment keeps existing healthy starters selected, and review stays at
 the bottom. The previous editor remains available under Classic editor
