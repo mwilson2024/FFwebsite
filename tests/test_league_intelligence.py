@@ -91,3 +91,16 @@ def test_local_playoff_seeding_puts_three_division_leaders_first():
     )
     assert [len(round_.games) for round_ in rounds] == [4, 2, 1]
     assert [round_.name for round_ in rounds] == ["Quarterfinals", "Semifinals", "Championship"]
+
+
+def test_high_points_projection_replaces_only_the_last_wildcard():
+    ids = [f"{i:04d}" for i in range(1,13)]
+    rows = [{"id":team,"h2hw":str(max(0,11-i)),"h2hl":str(i),"h2ht":"0","pf":str(1000-i)} for i,team in enumerate(ids)]
+    divisions = {team:str(i//4) for i,team in enumerate(ids)}
+    ordinary = build_playoff_seeds(rows,divisions,("0","1","2"))
+    rows[-1]["pf"] = "9999"
+    special = build_playoff_seeds(rows,divisions,("0","1","2"),high_points_override=True)
+    assert special[:-1] == ordinary[:-1] and special[-1] == ids[-1]
+    assert special[:3] == (ids[0],ids[4],ids[8])
+    rows[-2]["pf"] = "9999"
+    assert build_playoff_seeds(rows,divisions,("0","1","2"),high_points_override=True) == ordinary

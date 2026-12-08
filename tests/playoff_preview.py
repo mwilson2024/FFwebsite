@@ -13,7 +13,7 @@ NAMES = ["Bone Crushers", "Motor City", "The Replacements", "Sunday Club",
          "Ann Arbor Aces", "Goal Line", "Red Zone", "The Comeback"]
 TEAMS = {team: MFLFranchise(team, NAMES[i], str(i // 4)) for i, team in enumerate(IDS)}
 DETAILS = MFLLeagueDetails((("0", "HFC"), ("1", "CFC"), ("2", "BFC")), TEAMS,
-                           name="Playoff race · Synthetic preview", standings_sort=("PCT", "PTS"))
+                           name="Playoff race · Synthetic preview", standings_sort=())
 games, circle = [], IDS.copy()
 records = defaultdict(lambda: [0, 0, 0, 0., 0.])
 for week in range(1, 15):

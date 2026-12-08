@@ -4,7 +4,7 @@ from itertools import permutations, product
 import pytest
 
 from weekly_projections.mfl.client import MFLFantasyGame, MFLFranchise, MFLLeagueDetails
-from weekly_projections.playoff_scenarios import _bounds, _paths, build_playoff_race, playoff_format
+from weekly_projections.playoff_scenarios import _bounds, _paths, _qualification_flags, build_playoff_race, playoff_format
 
 
 def season(*, complete=False):
@@ -31,7 +31,7 @@ def season(*, complete=False):
 
 def race(details=None, rows=None, games=None, *, complete=False):
     d, r, g = season(complete=complete)
-    return build_playoff_race(details or d, rows if rows is not None else r, games if games is not None else g, current_week=5 if complete else 4, field_size=4)
+    return build_playoff_race(details or d, rows if rows is not None else r, games if games is not None else g, current_week=5 if complete else 4, field_size=4, high_points_override=False)
 
 
 def test_confirmed_rules_are_league_and_season_scoped():
@@ -73,7 +73,7 @@ def test_future_points_lead_cannot_clinch_but_final_official_points_can():
     assert not tied["teams"][5]["division_clinched"]
 
 
-@pytest.mark.parametrize("change", ["missing-game","duplicate-game","missing-team","bad-record","nonfinite","different-rules","stale-record"])
+@pytest.mark.parametrize("change", ["missing-game","duplicate-game","missing-team","bad-record","nonfinite","stale-record"])
 def test_partial_or_unreconciled_data_does_not_invent_clinches(change):
     d,r,g = season()
     if change == "missing-game": g = g[:-1]
@@ -81,9 +81,82 @@ def test_partial_or_unreconciled_data_does_not_invent_clinches(change):
     if change == "missing-team": r = r[:-1]
     if change == "bad-record": r[0]["h2hw"] = "—"
     if change == "nonfinite": r[0]["pf"] = "nan"
-    if change == "different-rules": d = replace(d,standings_sort=("PCT","H2H","PTS"))
     if change == "stale-record": r[0]["h2hw"] = "1"
     assert not race(d,r,g)["available"]
+
+
+@pytest.mark.parametrize("sort", [(), ("PCT","H2H","PTS")])
+def test_owner_approved_rule_assumptions_remove_the_stale_settings_block(sort):
+    d,r,g = season()
+    data = race(replace(d,standings_sort=sort),r,g)
+    assert data["available"] and data["rules_assumed"]
+
+
+def test_pending_points_exception_keeps_record_out_teams_alive_and_last_spot_unclinched():
+    keys = [(value,0) for value in (10,8,6,4,2,0)]
+    flags = _qualification_flags(keys,[[0,1],[2,3],[4,5]],4,[100,90,80,70,60,50],final=False,high_points_override=True)
+    assert all(flag&1 for flag in flags)
+    assert flags[1]&32 and not flags[1]&2  # Ordinary last wildcard can be displaced.
+    assert not flags[5]&16 and flags[5]&1  # Scoring rescue, not eliminated.
+    assert all(flags[i]&2 for i in (0,2,4))  # Division winners are protected.
+
+
+def test_final_overall_points_leader_replaces_last_wildcard_not_a_division_winner():
+    d,r,g = season(complete=True)
+    ordinary = race(d,r,g,complete=True)
+    r[3]["pf"] = "100000"
+    data = build_playoff_race(d,r,g,current_week=5,field_size=4)
+    assert data["teams"][3]["status"] == "Clinched playoff berth"
+    assert data["teams"][3]["points_qualified"]
+    assert ordinary["teams"][1]["status"] == "Clinched playoff berth"
+    assert data["teams"][1]["status"] == "Eliminated"
+    assert data["teams"][1]["marker"] == "e"
+    assert all(data["teams"][i]["division_clinched"] for i in (0,2,4))
+    assert all(data["teams"][i]["marker"] == "z" for i in (0,2,4))
+
+
+def test_final_standings_render_elimination_division_and_high_points_badges():
+    from bs4 import BeautifulSoup
+    from weekly_projections.web import app as web
+    d,r,g = season(complete=True)
+    r[3]["pf"] = "100000"
+    data = build_playoff_race(d,r,g,current_week=5,field_size=4)
+    markup = web.templates.env.get_template('_qualified_standings.html').render(
+        qualification_by_team={team["id"]:team for team in data["teams"]},
+        standings=r,groups=[{"name":"Standings","rows":r}],teams=d.franchises,
+        league={"franchise_id":"0001"},
+    )
+    soup = BeautifulSoup(markup,'html.parser')
+    assert soup.select_one('[data-qualification="0002"]').get_text(' ',strip=True) == 'e · Eliminated'
+    assert soup.select_one('[data-qualification="0004"]').get_text(' ',strip=True) == 'x · High-points berth'
+    assert soup.select_one('[data-qualification="0001"]').get_text(' ',strip=True) == 'z · Division clinched'
+
+
+def test_tied_final_points_leaders_do_not_create_an_arbitrary_rescue_winner():
+    d,r,g = season(complete=True)
+    r[3]["pf"] = r[5]["pf"] = "100000"
+    data = build_playoff_race(d,r,g,current_week=5,field_size=4)
+    assert not data["teams"][3]["points_qualified"]
+    assert data["teams"][3]["status"] == "Points route only"
+    assert data["points_leaders"] == ["D","F"]
+
+
+@pytest.mark.parametrize("points", [[100,90,80,1000,60,50], [100,90,80,1000,60,1000], [1000,90,80,70,60,50]])
+def test_final_exception_bounds_never_false_clinch_or_eliminate_across_tie_orders(points):
+    groups = [[0,1],[2,3],[4,5]]
+    keys = list(zip([8,6,4,0,2,2],points))
+    fields = []
+    for order in permutations(range(6)):
+        if [keys[i] for i in order] != sorted(keys,reverse=True): continue
+        winners = {next(i for i in order if i in group) for group in groups}
+        wildcard = next(i for i in order if i not in winners)
+        ordinary = winners | {wildcard}
+        for leader in [i for i,value in enumerate(points) if value==max(points)]:
+            fields.append(ordinary if leader in ordinary else (ordinary-{wildcard})|{leader})
+    flags = _qualification_flags(keys,groups,4,points,final=True,high_points_override=True)
+    for i,flag in enumerate(flags):
+        if flag&2: assert all(i in field for field in fields)
+        if not flag&1: assert not any(i in field for field in fields)
 
 
 def test_bounded_early_season_claims_are_conservative(monkeypatch):
@@ -179,6 +252,8 @@ def test_league_hq_and_rules_expose_race_with_no_additional_provider_reads(monke
     assert '8 berths: 3 division winners + 5 wild cards' in response.text
     assert 'Checked 729 combinations' in response.text
     assert 'Your team' in response.text
+    assert 'data-qualification="0001"' in response.text
+    assert 'Qualification:' in response.text and 'High-points exception' in response.text
     assert client.get('/league?league=59885').status_code == 200
     assert calls == {"details":1,"standings":1,"schedule":1}
     for key in list(current.read_cache):

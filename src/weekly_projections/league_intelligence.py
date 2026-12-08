@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from collections import Counter, defaultdict
+import math
 from typing import Iterable, Mapping
 
 from weekly_projections.mfl.client import MFLFantasyGame, MFLTransaction
@@ -235,6 +236,7 @@ def build_playoff_seeds(
     division_order: Iterable[str],
     *,
     field_size: int = 8,
+    high_points_override: bool = False,
 ) -> tuple[str, ...]:
     """Seed division leaders first, then fill the field by league record.
 
@@ -265,7 +267,17 @@ def build_playoff_seeds(
     leaders = sorted(leaders, key=key)[:3]
     leader_ids = {str(row["id"]) for row in leaders}
     remaining = [row for row in ordered if str(row["id"]) not in leader_ids]
-    return tuple(str(row["id"]) for row in [*leaders, *remaining][:max(2, field_size)])
+    seeds = [str(row["id"]) for row in [*leaders, *remaining][:max(2, field_size)]]
+    if high_points_override and len(seeds) > len(leaders):
+        try:
+            points = {str(row["id"]): float(row["pf"]) for row in rows}
+        except (KeyError, TypeError, ValueError):
+            points = {}
+        if points and all(math.isfinite(value) for value in points.values()):
+            top = [team_id for team_id, value in points.items() if value == max(points.values())]
+            if len(top) == 1 and top[0] not in seeds:
+                seeds[-1] = top[0]
+    return tuple(seeds)
 
 
 def build_local_playoff_games(

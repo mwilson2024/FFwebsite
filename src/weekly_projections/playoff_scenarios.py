@@ -40,6 +40,46 @@ def _bounds(keys, groups, field_size):
     return result
 
 
+def _qualification_flags(keys, groups, field_size, points, *, final, high_points_override):
+    """Include the owner's league-high-points rescue without false clinches.
+
+    Bits 16/32 retain ordinary record qualification. Until scoring is final, any
+    team can still finish as points leader; only a berth safe with one wildcard
+    reserved for that leader is guaranteed. No scoring ceiling is invented.
+    """
+    ordinary = _bounds(keys, groups, field_size)
+    if not high_points_override or field_size <= len(groups):
+        adjusted = ordinary
+    elif not final:
+        protected = _bounds(keys, groups, field_size - 1)
+        adjusted = [(flag & 12) | 1 | (safe & 2) for flag, safe in zip(ordinary, protected)]
+    else:
+        # Exact points ties have no supplied tie rule: consider every tied leader.
+        candidates = [i for i, value in enumerate(points) if value == max(points)]
+        cases = []
+        leaders = [max(keys[i] for i in group) for group in groups]
+        wildcard_count = field_size - len(groups) - 1
+        for forced in candidates:
+            if ordinary[forced] & 4:
+                cases.append(ordinary)  # Points leader could already win its division.
+            if ordinary[forced] & 8:
+                continue
+            forced_case = []
+            for i, key in enumerate(keys):
+                if i == forced:
+                    forced_case.append((ordinary[i] & 12) | 3)
+                    continue
+                best_ahead = sum(other > key for j, other in enumerate(keys) if j not in {i, forced}) - sum(top > key for top in leaders)
+                worst_ahead = sum(other >= key for j, other in enumerate(keys) if j not in {i, forced}) - sum(top >= key for top in leaders)
+                possible = bool(ordinary[i] & 4) or best_ahead < wildcard_count
+                guaranteed = bool(ordinary[i] & 8) or worst_ahead < wildcard_count
+                forced_case.append((ordinary[i] & 12) | int(possible) | (int(guaranteed) << 1))
+            cases.append(forced_case)
+        adjusted = [(flag & 12) | int(any(case[i] & 1 for case in cases)) | (int(all(case[i] & 2 for case in cases)) << 1)
+                    for i, flag in enumerate(ordinary)]
+    return [flag | ((normal & 1) << 4) | ((normal & 2) << 4) for flag, normal in zip(adjusted, ordinary)]
+
+
 def _paths(states, successes, cohorts, games, names, preferred, *, limit=2):
     """Collapse winning cases into small sufficient conditions using bit sets."""
     all_cases = (1 << len(states)) - 1
@@ -87,12 +127,11 @@ def _paths(states, successes, cohorts, games, names, preferred, *, limit=2):
     return paths
 
 
-def build_playoff_race(details: MFLLeagueDetails, standings, schedule, *, current_week: int, field_size: int | None):
+def build_playoff_race(details: MFLLeagueDetails, standings, schedule, *, current_week: int, field_size: int | None, high_points_override: bool = True):
     unavailable = lambda reason: {"available": False, "reason": reason, "teams": [], "divisions": []}
     if field_size is None:
         return unavailable("The playoff qualification format has not been confirmed for this league and season.")
-    if details.standings_sort != ("PCT", "PTS"):
-        return unavailable("MFL's record/total-points tiebreaker settings are not verified yet. Scenarios require the current league rules.")
+    rules_assumed = details.standings_sort != ("PCT", "PTS")
     ids = list(details.franchises)
     if not 2 <= len(ids) <= 32 or not 1 <= details.start_week <= details.last_regular_season_week <= 18:
         return unavailable("A complete regular-season league setup is required.")
@@ -155,7 +194,7 @@ def build_playoff_race(details: MFLLeagueDetails, standings, schedule, *, curren
                 units[b] += 2 if outcome == 1 else 1 if outcome == 2 else 0
                 cohorts[game_index][outcome] |= 1 << state_index
             keys = [(units[i], points[i] if not remaining else 0) for i in range(len(ids))]
-            for i, flag in enumerate(_bounds(keys, groups, field_size)):
+            for i, flag in enumerate(_qualification_flags(keys, groups, field_size, points, final=not remaining, high_points_override=high_points_override)):
                 flags[i].append(flag)
     teams = []
     for i, team_id in enumerate(ids):
@@ -166,21 +205,31 @@ def build_playoff_race(details: MFLLeagueDetails, standings, schedule, *, curren
             guaranteed = all(flag & 2 for flag in flags[i])
             division_possible = any(flag & 4 for flag in flags[i])
             division_guaranteed = all(flag & 8 for flag in flags[i])
+            record_possible = any(flag & 16 for flag in flags[i])
         else:
             maximum = [base[j] + 2 * sum(ids[j] in game.team_ids for game in remaining) for j in range(len(ids))]
             division_guaranteed = all(base[i] > maximum[j] for j in group if i != j)
             division_possible = not any(base[j] > maximum[i] for j in group if i != j)
             guaranteed = division_guaranteed or sum(maximum[j] >= base[i] for j in range(len(ids)) if j != i) < field_size - len(groups)
             possible = division_possible or sum(base[j] > maximum[i] for j in range(len(ids)) if j != i) - len(groups) < field_size - len(groups)
+            record_possible = possible
+            if high_points_override and field_size > len(groups):
+                possible = True
+                guaranteed = division_guaranteed or sum(maximum[j] >= base[i] for j in range(len(ids)) if j != i) < field_size - len(groups) - 1
         status = "Clinched playoff berth" if guaranteed else "Eliminated" if not possible else "In contention"
+        points_only = possible and not guaranteed and not record_possible
+        if points_only:
+            status = "Points route only"
+        status_key = "division" if division_guaranteed else "clinched" if guaranteed else "eliminated" if not possible else "points-only" if points_only else "contending"
+        marker = {"division":"z", "clinched":"x", "eliminated":"e", "points-only":"p", "contending":""}[status_key]
         paths, path_kind, outcomes = [], "", []
         division_paths, division_path_kind, next_game_label = [], "", ""
         if exhaustive and own_games:
             preferred = (own_games[0][0], 0 if own_games[0][1].team_ids[0] == team_id else 1)
-            if not guaranteed and possible:
+            if not guaranteed and record_possible:
                 guaranteed_bits = sum(1 << j for j, flag in enumerate(flags[i]) if flag & 2)
-                possible_bits = sum(1 << j for j, flag in enumerate(flags[i]) if flag & 1)
-                path_kind = "Sufficient clinching paths" if guaranteed_bits else "Paths requiring a favorable points tiebreaker"
+                possible_bits = sum(1 << j for j, flag in enumerate(flags[i]) if flag & 16)
+                path_kind = "Sufficient clinching paths" if guaranteed_bits else "Record paths requiring points-rule resolution"
                 paths = _paths(states, guaranteed_bits or possible_bits, cohorts, remaining, names, preferred)
             if division_possible and not division_guaranteed:
                 title_bits = sum(1 << j for j, flag in enumerate(flags[i]) if flag & 8)
@@ -191,17 +240,23 @@ def build_playoff_race(details: MFLLeagueDetails, standings, schedule, *, curren
             next_game_label = f"Week {next_game.week} vs. " + names[next(team for team in next_game.team_ids if team != team_id)]
             for label, outcome in (("Win", preferred[1]), ("Tie", 2), ("Loss", 1 - preferred[1])):
                 chosen = [flag for state, flag in zip(states, flags[i]) if state[next_index] == outcome]
-                result = "Berth guaranteed" if all(flag & 2 for flag in chosen) else "No path remains" if not any(flag & 1 for flag in chosen) else "Other results or points decide"
+                result = "Berth guaranteed" if all(flag & 2 for flag in chosen) else "No path remains" if not any(flag & 1 for flag in chosen) else "Points route only" if not any(flag & 16 for flag in chosen) else "Other results or points decide"
                 outcomes.append({"label": label, "result": result})
         wins, losses, ties = (int(value) for value in records[i])
         teams.append({"id": team_id, "name": names[team_id], "record": f"{wins}-{losses}" + (f"-{ties}" if ties else ""),
                       "division": division_names[details.franchises[team_id].division_id], "division_id": details.franchises[team_id].division_id, "status": status,
                       "division_status": "Clinched division" if division_guaranteed else "Division title still possible" if division_possible else "Out of division race",
                       "division_clinched": bool(division_guaranteed), "remaining": len(own_games),
+                      "status_key": status_key, "marker": marker, "points_only": points_only,
+                      "points_qualified": not remaining and guaranteed and not record_possible,
+                      "points_gap": round(max(points) - points[i], 2),
                       "paths": paths, "path_kind": path_kind, "outcomes": outcomes, "next_game_label": next_game_label,
                       "division_paths": division_paths, "division_path_kind": division_path_kind})
     divisions = [{"name": division_names[division_id], "winner": next((team["name"] for team in teams if team["division_id"] == division_id and team["division_clinched"]), None)} for division_id in division_names]
     return {"available": True, "teams": teams, "divisions": divisions, "as_of_week": cutoff,
+            "rules_assumed": rules_assumed, "high_points_override": high_points_override,
+            "points_final": not remaining,
+            "points_leaders": [names[ids[i]] for i, value in enumerate(points) if value == max(points)],
             "remaining_games": len(remaining), "exhaustive": exhaustive, "checked_outcomes": len(states),
             "field_size": field_size, "wildcards": field_size - len(groups),
             "clinched": sum(team["status"] == "Clinched playoff berth" for team in teams),

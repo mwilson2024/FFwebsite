@@ -7,7 +7,7 @@
   <title>{{ league.name }} · League HQ</title>
   <link rel="stylesheet" href="/static/app.css?v=league-1">
   <link rel="stylesheet" href="/static/hub.css?v=20261002-navigation">
-  <link rel="stylesheet" href="/static/league.css?v=20261208-playoff-race2">
+  <link rel="stylesheet" href="/static/league.css?v=20261208-qualification-markers">
   <link rel="stylesheet" href="/static/lions.css?v=1">
   <script src="/static/diagnostics.js" defer></script>
   {% include '_theme_assets.html' %}
@@ -142,7 +142,7 @@
           {% endfor %}
         </div>
       </div>
-      <p class="data-note">Seeds come from official standings. Later-round teams are projected from current power ratings; MFL's playoff bracket is not used.</p>
+      <p class="data-note">Seeds are projected from current official standings and points. For the configured leagues, an outside overall points leader takes the last wildcard; tied points leaders leave that exception unresolved. Later-round teams are projected from current power ratings; MFL's playoff bracket is not used.</p>
       {% else %}<p class="empty-state">The projected bracket appears when standings contain eight eligible teams.</p>{% endif %}
     </section>
     {% endif %}
@@ -156,7 +156,7 @@
 
     {% if league_view == 'overview' %}
     <section class="league-card" id="standings"><div class="league-section-heading"><div><span class="card-kicker">OFFICIAL MFL</span><h2>Standings</h2></div></div>
-      {% if standings %}<div class="standings-divisions">{% for group in groups %}<section class="division-standing"><header><h3>{{ group.name }}</h3><span>{{ group.rows|length }} teams</span></header><div class="hub-table-scroll"><table class="hub-standings"><thead><tr><th>Team</th><th>W</th><th>L</th><th>T</th><th>PF</th><th>PA</th></tr></thead><tbody>{% for row in group.rows %}{% set team=teams.get(row.id) %}<tr class="{% if row.id == league.franchise_id.zfill(4) %}your-standing{% endif %}"><th>{{ team.name if team else row.id }}</th><td>{{ row.h2hw }}</td><td>{{ row.h2hl }}</td><td>{{ row.h2ht }}</td><td>{{ row.pf }}</td><td>{{ row.pa }}</td></tr>{% endfor %}</tbody></table></div></section>{% endfor %}</div>{% else %}<p class="empty-state">Standings are temporarily unavailable.</p>{% endif %}
+      {% include '_qualified_standings.html' %}
     </section>
     {% endif %}
 

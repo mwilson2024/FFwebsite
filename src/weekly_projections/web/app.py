@@ -136,7 +136,7 @@ _APP_TIME_ZONE = ZoneInfo(os.getenv("WP_TIME_ZONE", "America/New_York"))
 _LEAGUE_STATIC_STALE_TTL = 7 * 86400
 _SHARED_READ_CACHE_LIMIT = 512
 _GLOBAL_REPORT_SCOPE = "public-provider-data-v1"
-_LEAGUE_INTELLIGENCE_VERSION = 1
+_LEAGUE_INTELLIGENCE_VERSION = 2
 _CACHE_REFRESH_WORKERS = 1
 _CACHE_REFRESH_LIMIT = 64
 _CACHE_REFRESH_SPACING_SECONDS = 4.0
@@ -3212,6 +3212,8 @@ def _build_league_intelligence_snapshot(
     standings: list[dict],
     schedule: tuple[MFLFantasyGame, ...],
     current_week: int,
+    *,
+    high_points_override: bool = False,
 ) -> dict[str, object]:
     """Compute the stable League HQ sections from official league inputs."""
     names = {team_id: team.name for team_id, team in details.franchises.items()}
@@ -3252,6 +3254,7 @@ def _build_league_intelligence_snapshot(
     seeds = build_playoff_seeds(
         standings, division_by_team,
         (division_id for division_id, _ in details.divisions), field_size=8,
+        high_points_override=high_points_override,
     )
     playoff_rounds = build_projected_playoff_rounds(
         seeds, rank_by_team,
@@ -3370,6 +3373,7 @@ def _league_hq(
             intelligence_label,
             lambda: _build_league_intelligence_snapshot(
                 details, standings, schedule, current_week,
+                high_points_override=playoff_format(current.year, selected.id) is not None,
             ),
             ttl=daily_ttl,
             stale_ttl=_LEAGUE_STATIC_STALE_TTL,
@@ -3395,7 +3399,7 @@ def _league_hq(
     if view == "overview":
         # Pure local calculation: do not count it as a provider read, persist it,
         # or clear an MFL rate-limit cooldown when the calculation succeeds.
-        race_key = f"{current.year}:{selected.id}:derived:playoff-race:v1:" + _league_intelligence_cache_key(details, standings, schedule, current_week)
+        race_key = f"{current.year}:{selected.id}:derived:playoff-race:v2:" + _league_intelligence_cache_key(details, standings, schedule, current_week)
         with current.read_lock:
             race_cached = current.read_cache.get(race_key)
             if race_cached and race_cached[0] > time.monotonic():
@@ -3437,6 +3441,7 @@ def _league_hq(
         "playoff_rounds": playoff_rounds,
         "playoff_seeds": seeds,
         "playoff_race": playoff_race,
+        "qualification_by_team": {row["id"]: row for row in playoff_race["teams"]} if playoff_race and playoff_race["available"] else {},
         "lineup_what_ifs": tuple(sorted(
             lineup_what_ifs.values(),
             key=lambda row: (row.get("week") or 0, row["team_name"]), reverse=True,

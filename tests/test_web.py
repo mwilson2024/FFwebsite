@@ -2700,7 +2700,7 @@ def test_league_hq_renders_intelligence_and_tracks_session_side_bets(monkeypatch
     assert response.status_code == 200
     assert "Power rankings &amp; luck index" in response.text
     assert "Waiver wire intelligence" not in response.text
-    assert "/static/league.css?v=20261208-playoff-race2" in response.text
+    assert "/static/league.css?v=20261208-qualification-markers" in response.text
     assert "What if the initial lineup stayed unchanged?" in response.text
     assert "/static/interface.js?v=20261027-player-suggestions" in response.text
     assert 'class="bracket-round bracket-round-3"' in response.text

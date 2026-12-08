@@ -179,6 +179,11 @@
 .playoff-team>summary strong,.playoff-team>summary small { display:block; overflow-wrap:anywhere; }
 .playoff-team>summary small { margin-top:6px; color:var(--site-muted); font-size:12px; }
 .playoff-status { max-width:150px; font-size:12px; font-weight:700; color:var(--site-text); }
+.qualification-legend { color:var(--site-muted); font-size:12px; line-height:1.7; }
+.hub-standings .qualification-badge { display:block; width:fit-content; max-width:220px; margin-top:6px; padding:3px 7px; border:1px solid var(--site-line); border-radius:6px; color:var(--site-text); font-size:11px; font-weight:500; white-space:normal; }
+.hub-standings :is(.qualification-division,.qualification-clinched) { border-color:var(--site-accent); }
+.hub-standings .qualification-eliminated { border-style:dashed; color:var(--site-muted); }
+.hub-standings .qualification-points-only { border-style:dotted; }
 .playoff-team-detail { padding:0 15px 16px; border-top:1px solid var(--site-line); }
 .playoff-team-detail h3 { font-size:15px; }
 .playoff-outcomes { display:grid; gap:8px; font-size:12px; }

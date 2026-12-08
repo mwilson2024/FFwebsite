@@ -500,13 +500,21 @@ point projections are not fabricated; the displayed projection remains the curre
 MFL league-scored value and every suggestion is advisory.
 
 League HQ's playoff race uses the owner-confirmed 2026 ADFL/TMFL format:
-three division winners and five wild cards, with MFL winning percentage and
-total-points tiebreakers. It reconciles official records against the completed
+three division winners and five wild cards, with winning percentage and
+total-points tiebreakers. If cached MFL settings are absent or differ, the owner's
+approved record/points assumptions are labeled and used. The high-points exception
+is interpreted as the overall regular-season scoring leader replacing the last
+wildcard if otherwise outside the field; division winners remain protected.
+Standings show z (division clinched), x (berth clinched), e (eliminated), and p
+(points route only). Until final scoring, any record-out team retains the
+high-points route and the last record qualifier may still be displaced; no scoring
+ceiling or likelihood is invented. Tied final scoring leaders remain unresolved.
+The engine reconciles official records against the completed
 schedule before declaring a clinch or elimination. With eight or fewer regular
 season games remaining it checks every win/loss/tie combination and displays
 sufficient clinching paths; earlier it uses conservative record bounds.
 Future points ties can go either way until the regular season ends. Missing
-rules, mismatched reports, byes, and doubleheaders show an unavailable state
+qualification formats, mismatched reports, byes, and doubleheaders show an unavailable state
 instead of guessed clinches. Calculations reuse cached league reports, make no
 additional provider requests, and require no migration. Other leagues and seasons
 need their qualification format confirmed before scenarios are enabled.
