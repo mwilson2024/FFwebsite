@@ -19,7 +19,8 @@ records = defaultdict(lambda: [0, 0, 0, 0., 0.])
 for week in range(1, 15):
     for left, right in zip(circle[:6], reversed(circle[6:])):
         winner, loser = sorted((left, right))
-        scores = (130. - int(left), 130. - int(right)) if week < 14 else (0., 0.)
+        variation = (-15., 8., 2., 12., -7.)[(week - 1) % 5]
+        scores = (130. - int(left) + variation, 130. - int(right) + variation) if week < 14 else (0., 0.)
         games.append(MFLFantasyGame(week, (left, right), scores))
         if week < 14:
             records[winner][0] += 1

@@ -184,6 +184,7 @@
 .hub-standings :is(.qualification-division,.qualification-clinched) { border-color:var(--site-accent); }
 .hub-standings .qualification-eliminated { border-style:dashed; color:var(--site-muted); }
 .hub-standings .qualification-points-only { border-style:dotted; }
+.qualification-chance,.playoff-status>small { display:block; margin-top:5px; color:var(--site-muted); font-size:11px; font-weight:400; }
 .playoff-team-detail { padding:0 15px 16px; border-top:1px solid var(--site-line); }
 .playoff-team-detail h3 { font-size:15px; }
 .playoff-outcomes { display:grid; gap:8px; font-size:12px; }

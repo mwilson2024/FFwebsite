@@ -4,7 +4,7 @@ from itertools import permutations, product
 import pytest
 
 from weekly_projections.mfl.client import MFLFantasyGame, MFLFranchise, MFLLeagueDetails
-from weekly_projections.playoff_scenarios import _bounds, _paths, _qualification_flags, build_playoff_race, playoff_format
+from weekly_projections.playoff_scenarios import _bounds, _paths, _qualification_flags, _estimate_chances, build_playoff_race, playoff_format
 
 
 def season(*, complete=False):
@@ -99,6 +99,62 @@ def test_pending_points_exception_keeps_record_out_teams_alive_and_last_spot_unc
     assert flags[1]&32 and not flags[1]&2  # Ordinary last wildcard can be displaced.
     assert not flags[5]&16 and flags[5]&1  # Scoring rescue, not eliminated.
     assert all(flags[i]&2 for i in (0,2,4))  # Division winners are protected.
+
+
+def test_top_three_cutoff_eliminates_record_out_teams_and_keeps_candidates_alive():
+    keys = [(value,0) for value in (10,8,6,4,2,0)]
+    groups = [[0,1],[2,3],[4,5]]
+    flags = _qualification_flags(keys,groups,4,[100,90,80,70,60,50],final=False,high_points_override=True,points_candidates={0,1,2})
+    assert not flags[5]&1
+    assert flags[1]&2  # All potential points-rescue teams are already in.
+    flags = _qualification_flags(keys,groups,4,[100,90,80,70,60,200],final=False,high_points_override=True,points_candidates={0,1,5})
+    assert flags[5]&1 and not flags[5]&16
+    assert not flags[3]&1
+    assert not flags[1]&2  # Last ordinary wildcard can be displaced again.
+
+
+def test_ties_at_third_season_points_rank_remain_eligible():
+    d,r,g = season()
+    for row,value in zip(r,[100,90,80,80,70,60]): row["pf"] = str(value)
+    data = build_playoff_race(d,r,g,current_week=4,field_size=4)
+    assert data["points_candidates"] == ["A","B","C","D"]
+    assert data["teams"][2]["points_rank"] == data["teams"][3]["points_rank"] == 3
+    assert not data["teams"][4]["points_eligible"]
+
+
+def test_chance_estimates_use_verified_scores_and_are_deterministic():
+    d,r,g = season()
+    for row in r:
+        row["pf"] = str(sum(game.scores[game.team_ids.index(row["id"])] for game in g if game.week<4 and row["id"] in game.team_ids))
+    first = build_playoff_race(d,r,g,current_week=4,field_size=4)
+    second = build_playoff_race(d,r,g,current_week=4,field_size=4)
+    assert '2,000' in first["chance_method"] and 'uncalibrated' in first["chance_method"]
+    assert [(t["chance_low"],t["chance_high"]) for t in first["teams"]] == [(t["chance_low"],t["chance_high"]) for t in second["teams"]]
+    for team in first["teams"]:
+        assert 0 <= team["chance_low"] <= team["chance_high"] <= 100
+        assert team["chance_label"]
+        if team["status"] == "Clinched playoff berth": assert team["chance_label"] == '100%'
+    r[0]["pf"] = str(float(r[0]["pf"])+10)
+    unavailable = build_playoff_race(d,r,g,current_week=4,field_size=4)
+    assert 'consistent with those completed games' in unavailable["chance_method"]
+    assert any(t["chance_label"] is None for t in unavailable["teams"] if t["status"] == 'In contention')
+
+
+def test_chance_model_does_not_assign_an_arbitrary_winner_to_unresolved_ties():
+    ids = [str(i) for i in range(6)]
+    games = [MFLFantasyGame(4,(ids[i],ids[i+1]),(None,None)) for i in (0,2,4)]
+    chances, _ = _estimate_chances([3]*6,[0.]*6,[[0.,0.,0.]]*6,[[0,1],[2,3],[4,5]],4,games,{team:i for i,team in enumerate(ids)},set(range(6)),high_points_override=True,win_rates={(i,i+1):.5 for i in (0,2,4)},samples=100)
+    assert chances == [(0.,100.)]*6
+
+
+def test_playoff_estimates_are_derived_from_league_power_game_odds():
+    ids = [str(i) for i in range(6)]
+    games = [MFLFantasyGame(4,(ids[i],ids[i+1]),(None,None)) for i in (0,2,4)]
+    kwargs = dict(high_points_override=False,samples=1000)
+    args = ([3]*6,[300.]*6,[[90.,100.,110.]]*6,[[0,1],[2,3],[4,5]],3,games,{team:i for i,team in enumerate(ids)},set(range(6)))
+    high, _ = _estimate_chances(*args,win_rates={(0,1):.9,(2,3):.5,(4,5):.5},**kwargs)
+    low, _ = _estimate_chances(*args,win_rates={(0,1):.1,(2,3):.5,(4,5):.5},**kwargs)
+    assert high[0][0] > low[0][0]+30
 
 
 def test_final_overall_points_leader_replaces_last_wildcard_not_a_division_winner():

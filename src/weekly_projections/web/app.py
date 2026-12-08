@@ -3399,7 +3399,7 @@ def _league_hq(
     if view == "overview":
         # Pure local calculation: do not count it as a provider read, persist it,
         # or clear an MFL rate-limit cooldown when the calculation succeeds.
-        race_key = f"{current.year}:{selected.id}:derived:playoff-race:v2:" + _league_intelligence_cache_key(details, standings, schedule, current_week)
+        race_key = f"{current.year}:{selected.id}:derived:playoff-race:v3:" + _league_intelligence_cache_key(details, standings, schedule, current_week)
         with current.read_lock:
             race_cached = current.read_cache.get(race_key)
             if race_cached and race_cached[0] > time.monotonic():

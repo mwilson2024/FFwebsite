@@ -506,9 +506,18 @@ approved record/points assumptions are labeled and used. The high-points excepti
 is interpreted as the overall regular-season scoring leader replacing the last
 wildcard if otherwise outside the field; division winners remain protected.
 Standings show z (division clinched), x (berth clinched), e (eliminated), and p
-(points route only). Until final scoring, any record-out team retains the
-high-points route and the last record qualifier may still be displaced; no scoring
-ceiling or likelihood is invented. Tied final scoring leaders remain unresolved.
+(points route only). Under the owner's analysis cutoff, only the current top
+three cumulative season Points For ranks retain the scoring route, including
+ties at third. A record-out team outside that group is eliminated under the
+current snapshot; labels update when the standings change. Tied final scoring
+leaders remain unresolved.
+Playoff chances use 2,000 deterministic simulations combining league power-rating
+game odds with resampled completed league score pairs. Unsupported historical
+outcomes are excluded and weights renormalized. At least three scores
+per team and consistent completed-game/Points For totals are required. This is
+an uncalibrated historical-score estimate, with no future lineup/injury model.
+Unresolved qualification ties produce percentage ranges; insufficient data leaves
+the estimate unavailable. Exact clinches show 100% and cutoff eliminations 0%.
 The engine reconciles official records against the completed
 schedule before declaring a clinch or elimination. With eight or fewer regular
 season games remaining it checks every win/loss/tie combination and displays

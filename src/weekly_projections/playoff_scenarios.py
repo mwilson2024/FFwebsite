@@ -2,14 +2,17 @@
 
 Future total points are unknown. A tied final record can favor either team until
 the regular season is complete; this prevents a projected points lead becoming
-a false clinch. No probabilities or provider calls are used here.
+a false clinch. Separate power/score-based chance estimates reuse those same
+reports; this module makes no provider calls.
 """
 from __future__ import annotations
 
 from itertools import product
 import math
+import random
 
 from weekly_projections.mfl.client import MFLFantasyGame, MFLLeagueDetails
+from weekly_projections.league_intelligence import build_power_rankings, playoff_probability
 
 
 # Owner-confirmed qualification format, scoped to these leagues and this season.
@@ -40,22 +43,24 @@ def _bounds(keys, groups, field_size):
     return result
 
 
-def _qualification_flags(keys, groups, field_size, points, *, final, high_points_override):
+def _qualification_flags(keys, groups, field_size, points, *, final, high_points_override, points_candidates=None):
     """Include the owner's league-high-points rescue without false clinches.
 
-    Bits 16/32 retain ordinary record qualification. Until scoring is final, any
-    team can still finish as points leader; only a berth safe with one wildcard
-    reserved for that leader is guaranteed. No scoring ceiling is invented.
+    Bits 16/32 retain ordinary record qualification. The caller supplies the
+    current top-three Points For candidate set. A candidate outside the ordinary
+    field can take the final wildcard; other teams have only their record route.
     """
     ordinary = _bounds(keys, groups, field_size)
+    eligible = set(range(len(points))) if points_candidates is None else set(points_candidates)
     if not high_points_override or field_size <= len(groups):
         adjusted = ordinary
     elif not final:
-        protected = _bounds(keys, groups, field_size - 1)
-        adjusted = [(flag & 12) | 1 | (safe & 2) for flag, safe in zip(ordinary, protected)]
+        outsider_possible = any(not ordinary[i] & 2 for i in eligible)
+        protected = _bounds(keys, groups, field_size - 1) if outsider_possible else ordinary
+        adjusted = [(flag & 12) | int(bool(flag & 1) or i in eligible) | (safe & 2) for i, (flag, safe) in enumerate(zip(ordinary, protected))]
     else:
         # Exact points ties have no supplied tie rule: consider every tied leader.
-        candidates = [i for i, value in enumerate(points) if value == max(points)]
+        candidates = [i for i, value in enumerate(points) if value == max(points) and i in eligible]
         cases = []
         leaders = [max(keys[i] for i in group) for group in groups]
         wildcard_count = field_size - len(groups) - 1
@@ -76,8 +81,60 @@ def _qualification_flags(keys, groups, field_size, points, *, final, high_points
                 forced_case.append((ordinary[i] & 12) | int(possible) | (int(guaranteed) << 1))
             cases.append(forced_case)
         adjusted = [(flag & 12) | int(any(case[i] & 1 for case in cases)) | (int(all(case[i] & 2 for case in cases)) << 1)
-                    for i, flag in enumerate(ordinary)]
+                    for i, flag in enumerate(ordinary)] if cases else ordinary
     return [flag | ((normal & 1) << 4) | ((normal & 2) << 4) for flag, normal in zip(adjusted, ordinary)]
+
+
+def _estimate_chances(base, points, histories, groups, field_size, remaining, index, eligible, *, high_points_override, win_rates=None, samples=2000):
+    """Empirical score bootstrap; unresolved qualification ties produce a range.
+
+    Require at least three verified completed scores per team, and points totals
+    agreeing with those games. This avoids counting partial live points twice.
+    Power-based game odds weight the observed win/loss score pairs. Draws are
+    deterministic and reuse existing reports; no future scores, lineup changes,
+    injury adjustments or calibrated accuracy are claimed.
+    """
+    if not remaining:
+        return None, "Final points ties need a league ruling; no probability is assigned to an unknown tie rule."
+    if any(len(history) < 3 or abs(sum(history) - points[i]) > .02 * len(history) for i, history in enumerate(histories)):
+        return None, "Model estimate unavailable: need at least three completed scores per team and official Points For consistent with those completed games."
+    samples = max(100, min(4000, samples))
+    generator = random.Random(20261208)
+    low, high = [0] * len(points), [0] * len(points)
+    pairs = [(index[game.team_ids[0]], index[game.team_ids[1]]) for game in remaining]
+    distributions = []
+    for a, b in pairs:
+        if win_rates is None or (a, b) not in win_rates:
+            return None, "Model estimate unavailable: completed league power ratings are missing."
+        buckets = [[], [], []]
+        for left in histories[a]:
+            for right in histories[b]:
+                buckets[0 if left > right else 1 if right > left else 2].append((left, right))
+        tie_rate = len(buckets[2]) / (len(histories[a]) * len(histories[b]))
+        probability = win_rates[a, b]
+        weights = [probability * (1 - tie_rate), (1 - probability) * (1 - tie_rate), tie_rate]
+        supported = [(bucket, weight) for bucket, weight in zip(buckets, weights) if bucket and weight > 0]
+        distributions.append(([item[0] for item in supported], [item[1] for item in supported]))
+    for _ in range(samples):
+        units, totals = base.copy(), points.copy()
+        for (a, b), (buckets, weights) in zip(pairs, distributions):
+            left, right = generator.choice(generator.choices(buckets, weights=weights, k=1)[0])
+            totals[a] += left
+            totals[b] += right
+            units[a] += 2 if left > right else 1 if left == right else 0
+            units[b] += 2 if right > left else 1 if left == right else 0
+        flags = _qualification_flags(list(zip(units, totals)), groups, field_size, totals,
+                                     final=True, high_points_override=high_points_override,
+                                     points_candidates=eligible)
+        for i, flag in enumerate(flags):
+            low[i] += bool(flag & 2)
+            high[i] += bool(flag & 1)
+    return [(100 * a / samples, 100 * b / samples) for a, b in zip(low, high)], (
+        f"Model estimate from {samples:,} deterministic simulations using league power-rating game odds and resampled completed league score pairs. "
+        "Includes record/points qualification and the current top-three Points For cutoff. Ranges reflect unresolved exact ties. "
+        "Game scores are sampled independently within the observed historical range; unsupported outcomes are excluded and weights renormalized. "
+        "This is an uncalibrated model; future lineup changes, injuries and changing team strength are not modeled."
+    )
 
 
 def _paths(states, successes, cohorts, games, names, preferred, *, limit=2):
@@ -181,6 +238,18 @@ def build_playoff_race(details: MFLLeagueDetails, standings, schedule, *, curren
     remaining = [game for game in regular if game.week > cutoff]
     names = {team_id: details.franchises[team_id].name for team_id in ids}
     base = [int(2 * record[0] + record[2]) for record in records]
+    points_ranks = [1 + sum(other > value for other in points) for value in points]
+    eligible = {i for i, rank in enumerate(points_ranks) if rank <= 3}
+    histories = [[float(game.scores[game.team_ids.index(team_id)]) for game in regular
+                  if game.week <= cutoff and team_id in game.team_ids] for team_id in ids]
+    power = {row.franchise_id: row for row in build_power_rankings(regular, names, current_week=cutoff + 1)}
+    win_rates = {}
+    for game in remaining:
+        probability = playoff_probability(power.get(game.team_ids[0]), power.get(game.team_ids[1]))
+        if probability:
+            win_rates[index[game.team_ids[0]], index[game.team_ids[1]]] = probability[0] / 100
+    chances, chance_method = _estimate_chances(base, points, histories, groups, field_size, remaining, index, eligible,
+                                             high_points_override=high_points_override, win_rates=win_rates)
     exhaustive = len(remaining) <= MAX_ENUMERATED_GAMES
     states, cohorts, flags = [], [], [[] for _ in ids]
     if exhaustive:
@@ -194,7 +263,7 @@ def build_playoff_race(details: MFLLeagueDetails, standings, schedule, *, curren
                 units[b] += 2 if outcome == 1 else 1 if outcome == 2 else 0
                 cohorts[game_index][outcome] |= 1 << state_index
             keys = [(units[i], points[i] if not remaining else 0) for i in range(len(ids))]
-            for i, flag in enumerate(_qualification_flags(keys, groups, field_size, points, final=not remaining, high_points_override=high_points_override)):
+            for i, flag in enumerate(_qualification_flags(keys, groups, field_size, points, final=not remaining, high_points_override=high_points_override, points_candidates=eligible)):
                 flags[i].append(flag)
     teams = []
     for i, team_id in enumerate(ids):
@@ -214,7 +283,7 @@ def build_playoff_race(details: MFLLeagueDetails, standings, schedule, *, curren
             possible = division_possible or sum(base[j] > maximum[i] for j in range(len(ids)) if j != i) - len(groups) < field_size - len(groups)
             record_possible = possible
             if high_points_override and field_size > len(groups):
-                possible = True
+                possible = possible or i in eligible
                 guaranteed = division_guaranteed or sum(maximum[j] >= base[i] for j in range(len(ids)) if j != i) < field_size - len(groups) - 1
         status = "Clinched playoff berth" if guaranteed else "Eliminated" if not possible else "In contention"
         points_only = possible and not guaranteed and not record_possible
@@ -222,6 +291,16 @@ def build_playoff_race(details: MFLLeagueDetails, standings, schedule, *, curren
             status = "Points route only"
         status_key = "division" if division_guaranteed else "clinched" if guaranteed else "eliminated" if not possible else "points-only" if points_only else "contending"
         marker = {"division":"z", "clinched":"x", "eliminated":"e", "points-only":"p", "contending":""}[status_key]
+        chance_low, chance_high, chance_label = None, None, None
+        chance_kind = "model estimate"
+        if guaranteed or not possible:
+            chance_low = chance_high = 100. if guaranteed else 0.
+            chance_label = "100%" if guaranteed else "0%"
+            chance_kind = "clinched" if guaranteed else "under current cutoff"
+        elif chances:
+            chance_low, chance_high = chances[i]
+            a, b = round(chance_low), round(chance_high)
+            chance_label = "<1%" if chance_high < 1 else ">99%" if chance_low > 99 else f"{a}%" if a == b else f"{a}–{b}%"
         paths, path_kind, outcomes = [], "", []
         division_paths, division_path_kind, next_game_label = [], "", ""
         if exhaustive and own_games:
@@ -250,12 +329,16 @@ def build_playoff_race(details: MFLLeagueDetails, standings, schedule, *, curren
                       "status_key": status_key, "marker": marker, "points_only": points_only,
                       "points_qualified": not remaining and guaranteed and not record_possible,
                       "points_gap": round(max(points) - points[i], 2),
+                      "points_rank": points_ranks[i], "points_eligible": i in eligible,
+                      "chance_label": chance_label, "chance_low": chance_low, "chance_high": chance_high, "chance_kind": chance_kind,
                       "paths": paths, "path_kind": path_kind, "outcomes": outcomes, "next_game_label": next_game_label,
                       "division_paths": division_paths, "division_path_kind": division_path_kind})
     divisions = [{"name": division_names[division_id], "winner": next((team["name"] for team in teams if team["division_id"] == division_id and team["division_clinched"]), None)} for division_id in division_names]
     return {"available": True, "teams": teams, "divisions": divisions, "as_of_week": cutoff,
             "rules_assumed": rules_assumed, "high_points_override": high_points_override,
             "points_final": not remaining,
+            "chance_method": chance_method,
+            "points_candidates": [names[ids[i]] for i in sorted(eligible)],
             "points_leaders": [names[ids[i]] for i, value in enumerate(points) if value == max(points)],
             "remaining_games": len(remaining), "exhaustive": exhaustive, "checked_outcomes": len(states),
             "field_size": field_size, "wildcards": field_size - len(groups),
