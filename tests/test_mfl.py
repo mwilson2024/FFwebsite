@@ -482,6 +482,7 @@ def test_league_details_parse_faab_weeks_and_history(monkeypatch):
     monkeypatch.setattr(client, "export", lambda kind, **params: {"league": {
         "name": "Test League", "startWeek": "1", "endWeek": "17",
         "lastRegularSeasonWeek": "14", "bbidSeasonLimit": "100",
+        "standingsSort": "PCT,PTS,",
         "history": {"league": [
             {"year": "2026", "url": "https://www49.myfantasyleague.com/2026/home/12345"},
             {"year": "2025", "url": "http://www49.myfantasyleague.com/2025/home/54321"},
@@ -493,6 +494,7 @@ def test_league_details_parse_faab_weeks_and_history(monkeypatch):
     assert details.name == "Test League"
     assert (details.start_week, details.end_week, details.last_regular_season_week) == (1, 17, 14)
     assert details.faab_limit == 100
+    assert details.standings_sort == ("PCT", "PTS")
     assert details.history_years == (2026, 2025)
     assert details.history_leagues == (
         MFLHistoricalLeague(2026, "12345", "https://www49.myfantasyleague.com/2026/home/12345"),

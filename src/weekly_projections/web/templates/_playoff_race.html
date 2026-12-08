@@ -1,0 +1,24 @@
+<section class="league-card playoff-race" id="playoff-race" aria-labelledby="playoff-race-title">
+  <div class="league-section-heading"><div><span class="card-kicker">ROAD TO THE PLAYOFFS</span><h2 id="playoff-race-title">Clinches &amp; playoff scenarios</h2></div><a href="/rules?league={{ league.id }}">Qualification rules →</a></div>
+  {% if playoff_race and playoff_race.available %}
+  <p>{{ playoff_race.field_size }} berths: 3 division winners + {{ playoff_race.wildcards }} wild cards. Winning percentage, then total points. Qualification format confirmed by the league owner; tiebreaker order comes from MFL.</p>
+  <p class="data-note">Official records reconciled through Week {{ playoff_race.as_of_week }} · {{ playoff_race.remaining_games }} regular-season games left · {{ playoff_race.clinched }} berths clinched · {{ playoff_race.eliminated }} eliminated.</p>
+  <div class="playoff-division-grid">{% for division in playoff_race.divisions %}<article><small>{{ division.name }}</small>{% if division.winner %}<strong>{{ division.winner }}</strong><span>Division winner · clinched</span>{% else %}<strong>Division undecided</strong><span>The title is still open</span>{% endif %}</article>{% endfor %}</div>
+  <div class="playoff-race-grid">
+    {% for team in playoff_race.teams %}<details class="playoff-team {% if team.id == league.franchise_id.zfill(4) %}playoff-your-team{% endif %}">
+      <summary><span><strong>{{ team.name }}{% if team.id == league.franchise_id.zfill(4) %} · Your team{% endif %}</strong><small>{{ team.division }} · {{ team.record }} · {{ team.remaining }} game{{ '' if team.remaining == 1 else 's' }} left</small></span><span class="playoff-status">{{ team.status }}</span></summary>
+      <div class="playoff-team-detail"><p><strong>{{ team.division_status }}</strong></p>
+        {% if team.outcomes %}<p class="data-note">{{ team.next_game_label }}</p><dl class="playoff-outcomes">{% for outcome in team.outcomes %}<div><dt>{{ outcome.label }}</dt><dd>{{ outcome.result }}</dd></div>{% endfor %}</dl>{% endif %}
+        {% if team.paths %}<h3>{{ team.path_kind }}</h3><p class="data-note">Any one path below is sufficient under the stated conditions; these are examples, not every possible path.</p><ol class="playoff-paths">{% for path in team.paths %}<li><ul>{% for clause in path %}<li>{{ clause }}</li>{% endfor %}</ul>{% if team.path_kind == 'Paths requiring a favorable points tiebreaker' %}<p>Also finish ahead in any required total-points tiebreaker.</p>{% endif %}</li>{% endfor %}</ol>
+        {% elif team.status == 'Clinched playoff berth' %}<p>A berth is secure under every remaining result and points-tiebreaker ordering checked. A division title or seed is only locked when explicitly stated.</p>
+        {% elif team.status == 'Eliminated' %}<p>No qualifying path remains, even with favorable remaining results and points tiebreakers.</p>
+        {% elif not playoff_race.exhaustive %}<p>Detailed win-and-help combinations appear when eight or fewer regular-season games remain. Current clinches use conservative record bounds.</p>
+        {% else %}<p>The remaining qualification decision is a total-points tie that MFL has not resolved.</p>{% endif %}
+        {% if team.division_paths %}<h3>{{ team.division_path_kind }}</h3><p class="data-note">Any one path is sufficient under the stated conditions.</p><ol class="playoff-paths">{% for path in team.division_paths %}<li><ul>{% for clause in path %}<li>{{ clause }}</li>{% endfor %}</ul>{% if team.division_path_kind == 'Division-title paths requiring a favorable points tiebreaker' %}<p>Also win any required total-points tiebreaker.</p>{% endif %}</li>{% endfor %}</ol>{% endif %}
+        <a href="/manager/{{ team.id }}?league={{ league.id }}">Team profile →</a>
+      </div>
+    </details>{% endfor %}
+  </div>
+  <p class="data-note">{% if playoff_race.exhaustive %}Checked {{ playoff_race.checked_outcomes }} combinations of remaining wins, losses and ties.{% else %}Too many games remain for exhaustive combinations; only mathematically safe record bounds are used.{% endif %} Future scoring is unknown, so a current total-points lead never creates a clinch. Once all regular-season games are counted, official MFL total points break record ties. Exact points ties remain unresolved. These are qualification calculations, not playoff probabilities or commissioner rulings.</p>
+  {% else %}<p class="empty-state">{{ playoff_race.reason if playoff_race else 'Playoff scenarios are unavailable right now.' }}</p>{% endif %}
+</section>

@@ -83,6 +83,7 @@ from weekly_projections.roster_planner import build_roster_plan, load_nfl_schedu
 from weekly_projections.waiver_optimizer import WaiverQueue
 from weekly_projections.live_stats import weekly_boxscore, weekly_touchdown_clips, scoring_components
 from weekly_projections.usage_trends import add_verified_recent_scores, player_usage_trends
+from weekly_projections.playoff_scenarios import build_playoff_race, playoff_format
 from weekly_projections.recommendations import PlayerRecommendation, build_player_board
 from weekly_projections.defense_streaming import TALENT_SOURCE_URL, TALENT_SOURCE_DATE
 from weekly_projections.weekly_advisory import WeeklyAdvisoryCache, plan_context, weekly_cycle
@@ -1541,6 +1542,7 @@ def _serialize_report_snapshot(label: str, value: object) -> dict | None:
             "start_week": value.start_week,
             "end_week": value.end_week,
             "last_regular_season_week": value.last_regular_season_week,
+            "standings_sort": list(value.standings_sort),
             "faab_limit": value.faab_limit,
             "history_years": list(value.history_years),
             "history_leagues": [
@@ -1713,6 +1715,7 @@ def _deserialize_report_snapshot(label: str, payload: dict) -> object | None:
                 faab_limit=(float(value["faab_limit"]) if value.get("faab_limit") is not None else None),
                 history_years=tuple(int(year) for year in value.get("history_years", [])),
                 history_leagues=history_leagues,
+                standings_sort=tuple(str(token)[:32] for token in value.get("standings_sort", [])[:16]),
             )
         if report_type == "schedule" and isinstance(value, list) and len(value) <= 1_000:
             return tuple(
@@ -3180,6 +3183,7 @@ def _league_intelligence_cache_key(
         "version": _LEAGUE_INTELLIGENCE_VERSION,
         "current_week": current_week,
         "last_regular_season_week": details.last_regular_season_week,
+        "standings_sort": details.standings_sort,
         "divisions": list(details.divisions),
         "franchises": {
             team_id: {
@@ -3387,6 +3391,21 @@ def _league_hq(
     seeds = intelligence["playoff_seeds"]
     playoff_rounds = intelligence["playoff_rounds"]
     playoff_games = list(playoff_rounds[0].games) if playoff_rounds else []
+    playoff_race = None
+    if view == "overview":
+        # Pure local calculation: do not count it as a provider read, persist it,
+        # or clear an MFL rate-limit cooldown when the calculation succeeds.
+        race_key = f"{current.year}:{selected.id}:derived:playoff-race:v1:" + _league_intelligence_cache_key(details, standings, schedule, current_week)
+        with current.read_lock:
+            race_cached = current.read_cache.get(race_key)
+            if race_cached and race_cached[0] > time.monotonic():
+                playoff_race = race_cached[1]
+            else:
+                playoff_race = build_playoff_race(
+                    details, standings, schedule, current_week=current_week,
+                    field_size=playoff_format(current.year, selected.id),
+                )
+                current.read_cache[race_key] = (time.monotonic() + min(900, daily_ttl), playoff_race)
     observed_what_ifs = _lineup_what_if_history(
         current, selected, (), current_week,
     ) if view == "overview" else ()
@@ -3417,6 +3436,7 @@ def _league_hq(
         "playoff_games": playoff_games,
         "playoff_rounds": playoff_rounds,
         "playoff_seeds": seeds,
+        "playoff_race": playoff_race,
         "lineup_what_ifs": tuple(sorted(
             lineup_what_ifs.values(),
             key=lambda row: (row.get("week") or 0, row["team_name"]), reverse=True,
@@ -7012,6 +7032,7 @@ def league_rules_page(request: Request, league: str):
         "session": current, "league": selected, "active_tool": "rules",
         "page": "rules", "page_title": "League rules", "error": error,
         "details": details, "settings": settings, "scoring_groups": scoring_groups,
+        "playoff_field_size": playoff_format(current.year, selected.id),
     })
 
 

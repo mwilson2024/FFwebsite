@@ -253,6 +253,7 @@ class MFLLeagueDetails:
     faab_limit: float | None = None
     history_years: tuple[int, ...] = ()
     history_leagues: tuple["MFLHistoricalLeague", ...] = ()
+    standings_sort: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1513,6 +1514,7 @@ class MFLClient:
                 key=lambda item: item.year,
                 reverse=True,
             )),
+            standings_sort=tuple(token.strip().upper() for token in str(root.get("standingsSort") or "").split(",") if token.strip()),
         )
         return self._league_details
 

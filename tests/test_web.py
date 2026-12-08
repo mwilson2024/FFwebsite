@@ -1820,6 +1820,7 @@ def test_persistent_report_codecs_restore_domain_shapes() -> None:
         (("01", "North"),),
         {"0001": MFLFranchise("0001", "One", "01", faab_balance=87.0, waiver_order=2)},
         name="League", history_years=(2025,),
+        standings_sort=("PCT", "PTS"),
         history_leagues=(MFLHistoricalLeague(2025, "54321", "https://www1.myfantasyleague.com"),),
     )
     schedule = (MFLFantasyGame(3, ("0001", "0002"), (101.5, 99.0)),)
@@ -2699,7 +2700,7 @@ def test_league_hq_renders_intelligence_and_tracks_session_side_bets(monkeypatch
     assert response.status_code == 200
     assert "Power rankings &amp; luck index" in response.text
     assert "Waiver wire intelligence" not in response.text
-    assert "/static/league.css?v=20261002-lineup-what-if" in response.text
+    assert "/static/league.css?v=20261208-playoff-race2" in response.text
     assert "What if the initial lineup stayed unchanged?" in response.text
     assert "/static/interface.js?v=20261027-player-suggestions" in response.text
     assert 'class="bracket-round bracket-round-3"' in response.text

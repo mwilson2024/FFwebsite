@@ -499,6 +499,18 @@ RB handcuffs. Missing or partial schedules never create a fake bye. Future-week
 point projections are not fabricated; the displayed projection remains the current
 MFL league-scored value and every suggestion is advisory.
 
+League HQ's playoff race uses the owner-confirmed 2026 ADFL/TMFL format:
+three division winners and five wild cards, with MFL winning percentage and
+total-points tiebreakers. It reconciles official records against the completed
+schedule before declaring a clinch or elimination. With eight or fewer regular
+season games remaining it checks every win/loss/tie combination and displays
+sufficient clinching paths; earlier it uses conservative record bounds.
+Future points ties can go either way until the regular season ends. Missing
+rules, mismatched reports, byes, and doubleheaders show an unavailable state
+instead of guessed clinches. Calculations reuse cached league reports, make no
+additional provider requests, and require no migration. Other leagues and seasons
+need their qualification format confirmed before scenarios are enabled.
+
 The Players page also builds a conditional waiver queue from positive projected
 roster upgrades. It orders up to six claims, excludes locked drop players, compares
 recent same-position winning bids, and caps the combined suggested FAAB at the
