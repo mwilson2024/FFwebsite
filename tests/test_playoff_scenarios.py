@@ -186,6 +186,16 @@ def test_final_standings_render_elimination_division_and_high_points_badges():
     assert soup.select_one('[data-qualification="0002"]').get_text(' ',strip=True) == 'e · Eliminated'
     assert soup.select_one('[data-qualification="0004"]').get_text(' ',strip=True) == 'x · High-points berth'
     assert soup.select_one('[data-qualification="0001"]').get_text(' ',strip=True) == 'z · Division clinched'
+    headers = [th.get_text(' ',strip=True) for th in soup.select('thead th')]
+    assert headers[:7] == ['Team','W','L','T','PF','PA','Playoffs']
+    assert headers[7].startswith('Chance')
+    table_rows = soup.select('tbody tr')
+    assert len(table_rows) == len(r)
+    for actual, official in zip(table_rows, r):
+        assert not actual.select_one('th').select('.qualification-badge')
+        assert len(actual.select('td')) == 7
+        assert [td.get_text(strip=True) for td in actual.select('td')[:5]] == [str(official.get(k,'')) for k in ('h2hw','h2hl','h2ht','pf','pa')]
+        assert actual.select_one('.standings-chance-cell .standings-chance').get_text(strip=True) in {'0%','100%'}
 
 
 def test_tied_final_points_leaders_do_not_create_an_arbitrary_rescue_winner():
@@ -309,7 +319,11 @@ def test_league_hq_and_rules_expose_race_with_no_additional_provider_reads(monke
     assert 'Checked 729 combinations' in response.text
     assert 'Your team' in response.text
     assert 'data-qualification="0001"' in response.text
-    assert 'Qualification:' in response.text and 'High-points exception' in response.text
+    assert 'Qualification key' in response.text and 'High-points exception' in response.text
+    from bs4 import BeautifulSoup
+    markup = BeautifulSoup(response.text,'html.parser')
+    assert markup.select_one('#standings').find_next_sibling('section')['id'] == 'playoff-race'
+    assert markup.select_one('#playoff-race').find_next_sibling('section')['id'] == 'playoffs'
     assert client.get('/league?league=59885').status_code == 200
     assert calls == {"details":1,"standings":1,"schedule":1}
     for key in list(current.read_cache):

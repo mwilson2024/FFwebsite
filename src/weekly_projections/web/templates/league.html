@@ -7,7 +7,7 @@
   <title>{{ league.name }} · League HQ</title>
   <link rel="stylesheet" href="/static/app.css?v=league-1">
   <link rel="stylesheet" href="/static/hub.css?v=20261002-navigation">
-  <link rel="stylesheet" href="/static/league.css?v=20261208-playoff-chances">
+  <link rel="stylesheet" href="/static/league.css?v=20261208-compact-standings2">
   <link rel="stylesheet" href="/static/lions.css?v=1">
   <script src="/static/diagnostics.js" defer></script>
   {% include '_theme_assets.html' %}
@@ -119,6 +119,9 @@
     {% endif %}
 
     {% if league_view == 'overview' %}
+    <section class="league-card" id="standings"><div class="league-section-heading"><div><span class="card-kicker">OFFICIAL MFL</span><h2>Standings</h2></div></div>
+      {% include '_qualified_standings.html' %}
+    </section>
     {% include '_playoff_race.html' %}
     <section class="league-card" id="playoffs">
       <div class="league-section-heading"><div><span class="card-kicker">LOCAL PROJECTION</span><h2>Playoff bracket</h2></div><p>Division leaders seed 1–3; best remaining records fill 4–8</p></div>
@@ -151,12 +154,6 @@
     <section class="league-card">
       <div class="league-section-heading"><div><span class="card-kicker">FRANCHISES</span><h2>Manager profiles</h2></div>{% if details.history_years %}<p>League history available: {{ details.history_years[-1] }}–{{ details.history_years[0] }}</p>{% endif %}</div>
       <div class="manager-grid">{% for team_id,team in teams.items() %}{% set row=rank_by_team.get(team_id) %}<a href="/manager/{{ team_id }}?league={{ league.id }}"><div class="manager-logo">{% if team.logo_url %}<img src="{{ team.logo_url }}" alt="">{% else %}{{ team.name[:2]|upper }}{% endif %}</div><strong>{{ team.name }}</strong>{% if row %}<span>#{{ row.rank }} power · {{ row.record }}</span><small>{{ '%+.1f'|format(row.luck) }} luck</small>{% endif %}</a>{% endfor %}</div>
-    </section>
-    {% endif %}
-
-    {% if league_view == 'overview' %}
-    <section class="league-card" id="standings"><div class="league-section-heading"><div><span class="card-kicker">OFFICIAL MFL</span><h2>Standings</h2></div></div>
-      {% include '_qualified_standings.html' %}
     </section>
     {% endif %}
 

@@ -7,7 +7,7 @@
 .league-jump { display:flex; flex-wrap:wrap; gap:8px; }
 .league-jump a,.team-actions a { border:1px solid var(--site-line); border-radius:999px; color:var(--site-text); font-size:.78rem; font-weight:750; padding:9px 13px; text-decoration:none; }
 .league-jump a:hover,.team-actions a:hover { background:var(--site-hover); }
-.league-lounge-tabs { display:flex; gap:6px; width:fit-content; max-width:100%; margin:0 0 18px; padding:4px; border:1px solid var(--site-line); border-radius:12px; background:var(--site-raised); }
+.league-lounge-tabs { display:flex; gap:6px; width:fit-content; max-width:100%; margin:0 0 18px; padding:4px; overflow-x:auto; scrollbar-width:thin; border:1px solid var(--site-line); border-radius:12px; background:var(--site-raised); }
 .league-lounge-tabs a { display:inline-flex; align-items:center; min-height:42px; padding:8px 13px; border-radius:9px; color:var(--site-muted); font-size:.8rem; font-weight:750; text-decoration:none; }
 .league-lounge-tabs a:hover { color:var(--site-text); background:var(--site-hover); }
 .league-lounge-tabs a.active { color:var(--site-on-accent); background:var(--site-accent); }
@@ -180,7 +180,31 @@
 .playoff-team>summary small { margin-top:6px; color:var(--site-muted); font-size:12px; }
 .playoff-status { max-width:150px; font-size:12px; font-weight:700; color:var(--site-text); }
 .qualification-legend { color:var(--site-muted); font-size:12px; line-height:1.7; }
-.hub-standings .qualification-badge { display:block; width:fit-content; max-width:220px; margin-top:6px; padding:3px 7px; border:1px solid var(--site-line); border-radius:6px; color:var(--site-text); font-size:11px; font-weight:500; white-space:normal; }
+.qualification-key { margin:0 0 12px; color:var(--site-muted); font-size:12px; }
+.qualification-key>summary { min-height:36px; width:fit-content; cursor:pointer; padding:6px 0; color:var(--site-link); }
+.qualification-key .qualification-legend { margin:4px 0 10px; max-width:85ch; }
+.standings-scroll-hint { display:none; color:var(--site-muted); font-size:11px; margin:0 0 10px; }
+.standings-scroll { position:relative; }
+.qualified-standings { table-layout:fixed; min-width:760px; }
+.qualified-standings .standings-record-col { width:44px; }
+.qualified-standings .standings-points-col { width:96px; }
+.qualified-standings .standings-status-col { width:174px; }
+.qualified-standings .standings-chance-col { width:82px; }
+.qualified-standings :is(th,td) { padding:12px 14px; vertical-align:middle; }
+.qualified-standings thead th { color:var(--site-muted); font-size:11px; font-weight:600; background:var(--site-raised); }
+.qualified-standings abbr { text-decoration:none; }
+.qualified-standings tbody th { position:sticky; left:0; z-index:1; background:var(--site-panel); font-size:13px; font-weight:650; }
+.qualified-standings thead th:first-child { position:sticky; left:0; z-index:2; }
+.qualified-standings tbody tr { height:58px; }
+.qualified-standings tbody tr:last-child :is(th,td) { border-bottom:0; }
+.qualified-standings .standings-team-name { white-space:normal; overflow-wrap:anywhere; }
+.qualified-standings .standings-you { display:inline-block; margin-left:7px; padding:1px 5px; border-radius:4px; border:1px solid var(--site-line); color:var(--site-muted); font-size:10px; font-weight:500; }
+.qualified-standings .standings-status-cell { text-align:left; }
+.qualified-standings .standings-chance { font-size:14px; font-weight:700; color:var(--site-text); }
+.qualified-standings .standings-unavailable { color:var(--site-muted); font-size:11px; }
+html[data-theme] .qualified-standings .your-standing th { background:var(--site-raised); box-shadow:inset 3px 0 var(--site-accent); }
+html[data-theme] .qualified-standings .your-standing td { color:var(--site-text); box-shadow:none; }
+.hub-standings .qualification-badge { display:inline-flex; align-items:center; gap:3px; margin:0; padding:3px 7px; border:1px solid var(--site-line); border-radius:5px; color:var(--site-text); font-size:11px; font-weight:500; white-space:nowrap; }
 .hub-standings :is(.qualification-division,.qualification-clinched) { border-color:var(--site-accent); }
 .hub-standings .qualification-eliminated { border-style:dashed; color:var(--site-muted); }
 .hub-standings .qualification-points-only { border-style:dotted; }
@@ -194,3 +218,11 @@
 .playoff-paths>li { margin:10px 0; }
 .playoff-paths ul { padding-left:16px; list-style:disc; }
 @media(max-width:700px) { .playoff-division-grid,.playoff-race-grid { grid-template-columns:1fr; } .playoff-status { max-width:115px; } }
+@media(max-width:700px) {
+  .standings-scroll-hint { display:block; }
+  .standings-scroll { scrollbar-width:thin; scrollbar-color:var(--site-line) transparent; }
+  .qualified-standings { width:760px; }
+  .qualified-standings .standings-team-col { width:180px; }
+  .qualified-standings :is(th,td) { padding:10px; }
+  .qualified-standings tbody tr { height:54px; }
+}
