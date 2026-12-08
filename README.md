@@ -35,6 +35,17 @@ Lions palette, Midnight Aurora, Detroit Tigers navy-and-orange, Detroit Red Wing
 red-and-white, and Detroit Pistons blue-and-red. Every theme uses the same responsive
 layout and accessible state labels.
 
+Lineup Studio opens an eligible-player picker directly from each empty slot.
+QB, DEF and dedicated TE choices stay position-specific; RB, WR and FLEX choices
+support legal skill-position reassignments while retaining other starters.
+Eight-starter leagues with compatible rules use a preferred QB / 2 RB / 2 WR /
+2 FLEX / DEF layout. Optional RB/WR rows remain flexible under MFL's actual limits
+and relabel when another legal combination is selected. Mobile bench position
+filters work locally; no provider request is made when choosing or filtering.
+On phones, Settings includes an All leagues / Command Center shortcut. The
+Command Center uses a compact heading and responsive summary cards, and separates
+injury player names from position/status details for easier scanning.
+
 The Rosters tab shows every member's official MFL roster in expandable team cards.
 Its League Leaders board ranks all non-IDP scorers by official MFL YTD and position
 rank, identifies their fantasy team or free-agent status, and keeps the selected

@@ -92,6 +92,17 @@ def test_command_center_core_is_an_actionable_cross_league_brief(monkeypatch):
     assert "view=pending" in data["links"]["transactions"]
 
 
+def test_mobile_settings_can_return_to_the_current_leagues_command_center(monkeypatch):
+    from bs4 import BeautifulSoup
+
+    response = _session(monkeypatch).get('/command-center?league=league')
+    assert response.status_code == 200
+    markup = BeautifulSoup(response.text, 'html.parser')
+    shortcut = markup.select_one('.site-options-panel a.mobile-command-center-link')
+    assert shortcut['href'] == '/command-center?league=league'
+    assert 'All leagues' in shortcut.get_text()
+
+
 def test_command_center_core_reuses_the_complete_card_for_brief_revisits(monkeypatch):
     client = _session(monkeypatch)
     original = web._load_insights
@@ -170,7 +181,7 @@ def test_command_center_client_renders_both_live_team_panels():
     assert "pts from opening" in script
     assert ".chance-change.is-up" in styles and ".chance-change.is-down" in styles
     assert "/static/command-center-live.css?v=3" in template
-    assert "/static/command-center-polish.css?v=20261027-injury-roundup" in template
+    assert "/static/command-center-polish.css?v=20261208-responsive-review" in template
     assert "/static/command-center.js?v=20261027-injury-roundup" in template
     assert "Tuesday starter injury roundup" in template
     assert "fetch('/api/command-center/injuries'" in script

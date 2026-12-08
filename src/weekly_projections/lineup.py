@@ -87,7 +87,7 @@ def _eligible(player: MFLPlayer, rule: MFLLineupRule) -> bool:
     return position in _position_tokens(rule.name)
 
 
-def lineup_slots(settings: MFLLineupSettings) -> list[dict]:
+def lineup_slots(settings: MFLLineupSettings, *, editor: bool = False) -> list[dict]:
     """Represent minimum positions plus the league's variable/flex capacity."""
     def label(name, positions):
         if len(positions) > 1 and positions <= {"RB", "WR", "TE"}:
@@ -104,6 +104,22 @@ def lineup_slots(settings: MFLLineupSettings) -> list[dict]:
             extra_positions.update(positions)
     for _ in range(max(0, settings.starter_count - len(slots))):
         slots.append({"label": label("FLEX", extra_positions), "positions": sorted(extra_positions)})
+    # Prefer a familiar eight-starter layout without turning optional positions
+    # into new MFL requirements. The original eligibility and min/max rules stay
+    # authoritative; a different legal combination can still fill these slots.
+    counts = {name: sum(slot["label"] == name for slot in slots) for name in ("QB", "RB", "WR", "DEF")}
+    maxima = {rule.name.upper(): rule.maximum for rule in settings.rules}
+    if (editor and len(slots) == 8 and counts["QB"] == counts["DEF"] == 1
+            and counts["RB"] <= 2 and counts["WR"] <= 2
+            and maxima.get("RB", 0) >= 2 and maxima.get("WR", 0) >= 2
+            and all(slot["label"] in {"QB", "RB", "WR", "FLEX", "DEF"} for slot in slots)):
+        available = [slot for slot in slots if slot["label"] == "FLEX"]
+        wanted = [pos for pos in ("RB", "WR") for _ in range(2 - counts[pos])]
+        if len(available) >= len(wanted) and all(pos in slot["positions"] for pos in wanted for slot in available):
+            for slot, position in zip(available, wanted):
+                slot.update(label=position, preferred_position=position)
+            order = {name: i for i, name in enumerate(("QB", "RB", "WR", "FLEX", "DEF"))}
+            slots.sort(key=lambda slot: order[slot["label"]])
     return slots
 
 
@@ -113,21 +129,31 @@ def lineup_constraints(settings: MFLLineupSettings) -> list[dict]:
              "minimum": rule.minimum, "maximum": rule.maximum} for rule in settings.rules]
 
 
-def assign_lineup_slots(players: Iterable[MFLPlayer], settings: MFLLineupSettings) -> list[tuple[str, MFLPlayer | None]]:
-    slots = lineup_slots(settings)
+def assign_lineup_slots(players: Iterable[MFLPlayer], settings: MFLLineupSettings, *, editor: bool = False) -> list[tuple[str, MFLPlayer | None]]:
+    slots = lineup_slots(settings, editor=editor)
     selected = sorted(players, key=lambda player: player.id)
     assigned: dict[int, MFLPlayer] = {}
-    def place(player, seen):
+    def place(player, seen, preferred):
         for index in sorted(range(len(slots)), key=lambda i: (len(slots[i]["positions"]), i)):
             if index in seen or player.position.upper() not in slots[index]["positions"]:
                 continue
+            if preferred and slots[index].get("preferred_position", player.position.upper()) != player.position.upper():
+                continue
             seen.add(index)
-            if index not in assigned or place(assigned[index], seen):
+            if index not in assigned or place(assigned[index], seen, preferred):
                 assigned[index] = player
                 return True
         return False
-    overflow = [player for player in selected if not place(player, set())]
-    return [(slot["label"], assigned.get(i)) for i, slot in enumerate(slots)] + [("UNASSIGNED", player) for player in overflow]
+    overflow = [player for player in selected if not place(player, set(), True)]
+    if overflow:
+        assigned.clear()
+        overflow = [player for player in selected if not place(player, set(), False)]
+    def slot_label(index, slot):
+        player = assigned.get(index)
+        if player and slot.get("preferred_position") and player.position.upper() != slot["preferred_position"]:
+            return player.position.upper()
+        return slot["label"]
+    return [(slot_label(i, slot), assigned.get(i)) for i, slot in enumerate(slots)] + [("UNASSIGNED", player) for player in overflow]
 
 
 def _injury_penalty(injury: MFLInjury | None) -> float:

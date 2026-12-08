@@ -2702,7 +2702,7 @@ def test_league_hq_renders_intelligence_and_tracks_session_side_bets(monkeypatch
     assert "Waiver wire intelligence" not in response.text
     assert "/static/league.css?v=20261208-playoff-chances" in response.text
     assert "What if the initial lineup stayed unchanged?" in response.text
-    assert "/static/interface.js?v=20261027-player-suggestions" in response.text
+    assert "/static/interface.js?v=20261208-chrome-review" in response.text
     assert 'class="bracket-round bracket-round-3"' in response.text
     assert "Championship" in response.text
     assert "Projected advancement" in response.text

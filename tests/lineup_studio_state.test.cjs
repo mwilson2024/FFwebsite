@@ -49,3 +49,34 @@ test('invalid best-lineup selections are rejected and all locked membership is p
   assert.equal(d.apply(['wr','wr2']),false); assert.equal(d.apply(['rb','wr2']),true);
   assert.equal(d.total(),30); d.reset(); assert.equal(d.total(),20);
 });
+
+test('position pickers keep QB, defense and TE specific while preserving skill-position FLEX swaps',()=>{
+  const d = new Draft([player('rb','RB',10,true),player('flex','RB',12,true),player('wr','WR',15),player('te','TE',11),
+    player('qb','QB',20,true),player('qb2','QB',25),player('def','Def',7,true),player('def2','DST',8)],
+    [...specs,{label:'QB',positions:['QB']},{label:'DEF',positions:['DEF']}]);
+  assert.ok(d.choice(0,'wr')); assert.ok(d.choice(0,'te'));
+  assert.equal(d.choice(2,'wr'),null); assert.ok(d.choice(2,'qb2'));
+  assert.equal(d.choice(3,'qb2'),null); assert.ok(d.choice(3,'def2'));
+  const t = new Draft([player('te','TE',10,true),player('rb','RB',10,true),player('te2','TE',15),player('wr','WR',18)],
+    [{label:'TE',positions:['TE']},{label:'FLEX',positions:['RB','WR','TE']}]);
+  assert.ok(t.choice(0,'te2')); assert.equal(t.choice(0,'wr'),null);
+});
+
+test('preferred rows fit every legal combination, keep all starters and allow honest relabeling',()=>{
+  const preferred = [{label:'QB',positions:['QB']},{label:'RB',positions:['RB']},
+    {label:'RB',positions:['RB','WR','TE'],preferred_position:'RB'},
+    ...Array.from({length:2},()=>({label:'WR',positions:['RB','WR','TE'],preferred_position:'WR'})),
+    ...Array.from({length:2},()=>({label:'FLEX',positions:['RB','WR','TE']})),{label:'DEF',positions:['DEF']}];
+  for(let rb=1;rb<=4;rb++)for(let wr=0;wr<=5;wr++){
+    const te=6-rb-wr;if(te<0||te>3)continue;
+    const positions=['QB',...Array(rb).fill('RB'),...Array(wr).fill('WR'),...Array(te).fill('TE'),'DEF'];
+    const d = new Draft(positions.map((pos,i)=>player(String(i),pos,10,true)),preferred,
+      [{positions:['RB'],minimum:1,maximum:4},{positions:['WR'],minimum:0,maximum:5},{positions:['TE'],minimum:0,maximum:3}]);
+    assert.equal(d.valid,true,positions.join(','));
+    assert.equal(new Set(d.assignment.values()).size,8);
+    if(rb===2&&wr===2)assert.deepEqual(preferred.map((_,i)=>d.slotLabel(i)),['QB','RB','RB','WR','WR','FLEX','FLEX','DEF']);
+  }
+  const d = new Draft([player('qb','QB',20,true),player('rb','RB',10,true),player('wr','WR',15)],preferred);
+  assert.equal(d.slotLabel(2),'RB');assert.ok(d.choice(2,'wr'));assert.equal(d.replace(2,'wr'),true);
+  assert.equal(d.selected.has('rb'),true);assert.equal(d.assignment.get(3),'wr');
+});

@@ -10,9 +10,9 @@
   <script src="/static/diagnostics.js" defer></script>
   <script src="/static/app.js?v=20261116-pulse-current-window" defer></script>
   {% include '_theme_assets.html' %}
-  <link rel="stylesheet" href="/static/lineup-studio.css?v=20261204-bench-review2">
-  <script src="/static/lineup-studio-state.js?v=20261202-approved-workspace" defer></script>
-  <script src="/static/lineup-studio.js?v=20261204-bench-review2" defer></script>
+  <link rel="stylesheet" href="/static/lineup-studio.css?v=20261208-slot-picker2">
+  <script src="/static/lineup-studio-state.js?v=20261208-slot-picker2" defer></script>
+  <script src="/static/lineup-studio.js?v=20261208-slot-picker2" defer></script>
 </head>
 <body class="lineup-studio-page">
   {% set active_tool = 'lineup' %}{% set inline_assistant = true %}{% include '_league_header.html' %}
@@ -47,6 +47,7 @@
           <header class="studio-panel-heading"><h2 id="studio-pool-title">Your bench <span><b data-studio-bench-count>{{ recommendation.players|length - recommendation.current_starters|length }}</b> players</span></h2><small>MFL league-scored points</small></header>
           <div class="studio-filters" aria-label="Bench filters"><div id="studio-filters"><button type="button" data-studio-filter="all" aria-pressed="true">All</button>{% for position in ['QB','RB','WR','TE','PK','DEF'] %}<button type="button" data-studio-filter="{{ position }}" aria-pressed="false">{{ position }}</button>{% endfor %}</div></div>
           <p class="studio-pool-help" id="studio-pool-help" aria-live="polite">Choose a starter slot, then a replacement from your bench. Starting players appear only in Your starters.</p>
+          <button type="button" id="studio-clear-slot" hidden>Show full bench</button>
           <div class="studio-roster" id="studio-roster">
             <table class="studio-roster-table"><caption class="sr-only">Roster projections, recent scoring and matchup context</caption><thead><tr><th scope="col">Player</th><th scope="col" class="studio-matchup-column">Matchup</th><th scope="col" class="numeric">Proj</th><th scope="col" class="numeric studio-recent-column">Last 3<small>verified games</small></th><th scope="col" class="numeric studio-median-column">Median<small>recent {{ median_window or 5 }}W</small></th><th scope="col"><span class="sr-only">Lineup action</span></th></tr></thead><tbody>
             {% for item in recommendation.players %}{% set player = item.player %}{% set game = games.get(player.team, {}) %}{% set strength = opponent_strength.get(player.id) %}
@@ -68,7 +69,7 @@
           <div class="studio-slots" id="studio-slots" aria-label="Starter slots">{% for label, player in studio_initial_slots %}<article class="studio-slot" {% if not player %}data-empty-slot{% endif %}><span class="studio-slot-label">{{ label }}</span><strong>{{ player.name if player else 'Open starter slot' }}</strong></article>{% endfor %}</div>
           <p class="studio-instruction" id="studio-instruction" role="status" aria-live="polite">Select a starter slot to explore eligible replacements.</p>
           <div class="studio-lineup-actions"><button type="button" id="studio-best" {% if not recommendation.used_league_rules %}disabled{% endif %}>Suggest best lineup</button>{% if emergency_plan %}<button type="button" id="studio-emergency">Apply Out/Inactive replacements</button>{% endif %}</div>
-          <details class="studio-rules"><summary>League rules &amp; scoring</summary><p>{% for rule in settings.rules %}{{ rule.name }}: {{ rule.minimum }}–{{ rule.maximum }}{% if not loop.last %} · {% endif %}{% endfor %}</p><p>Player ownership and kickoff locks are checked again before submission.</p></details>
+          <details class="studio-rules"><summary>League rules &amp; scoring</summary><p>{% for rule in settings.rules %}{{ rule.name }}: {{ rule.minimum }}–{{ rule.maximum }}{% if not loop.last %} · {% endif %}{% endfor %}</p><p>RB and WR rows are a preferred layout when the league allows it; FLEX rows rebalance for other legal combinations. Player ownership and kickoff locks are checked again before submission.</p></details>
         </aside>
       </div>
       <footer class="studio-review"><div><p id="studio-validation" role="status" aria-live="polite">Checking your saved starters…</p><small>Your changes stay in this draft until you review and confirm with MFL.</small></div><div class="studio-review-actions"><button type="button" id="studio-reset">Discard edits</button><button type="submit" id="studio-review" data-studio-review disabled>Review lineup <span aria-hidden="true">→</span></button></div></footer>

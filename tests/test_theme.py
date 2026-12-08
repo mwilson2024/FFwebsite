@@ -15,7 +15,7 @@ def test_all_pages_load_their_requested_theme_last():
         expected = (
             '/static/broadcast-timeline.css?v=20261119-bench-compact'
             if page.name == 'scores.html'
-            else '/static/lineup-studio.css?v=20261204-bench-review2'
+            else '/static/lineup-studio.css?v=20261208-slot-picker2'
             if page.name == 'lineup_studio.html'
             else '/static/themes.css?v=20261014-context-widget'
         )
@@ -124,7 +124,7 @@ def test_league_switcher_uses_one_control_height_on_every_page():
     assert '.header-league-picker .league-switch-button' in css
     assert 'height:44px; min-height:44px;' in css
     assert '.league-topbar .brand-mark { display:grid; width:44px; height:44px; }' in css
-    assert '/static/interface.css?v=20261027-settings-placement' in assets
+    assert '/static/interface.css?v=20261208-mobile-command-center' in assets
     assert '.site-options { grid-column:5; justify-self:end; width:max-content;' in css
     assert '<span class="sr-only">Switch league</span>' in header
 

@@ -41,6 +41,37 @@ def test_variable_position_limits_become_shared_flex_slots():
     assert all(a and b for a,b,_ in view.rows())
 
 
+def test_editor_prefers_two_rbs_two_wrs_without_changing_league_eligibility():
+    settings = MFLLineupSettings(8, (MFLLineupRule('QB',1,1), MFLLineupRule('RB',1,4),
+        MFLLineupRule('WR',0,5), MFLLineupRule('TE',0,3), MFLLineupRule('Def',1,1)))
+    classic = lineup_slots(settings)
+    editor = lineup_slots(settings, editor=True)
+    assert [s['label'] for s in editor] == ['QB','RB','RB','WR','WR','FLEX','FLEX','DEF']
+    assert sorted(tuple(s['positions']) for s in editor) == sorted(tuple(s['positions']) for s in classic)
+    assert len([s for s in editor if s.get('preferred_position')]) == 3
+    from itertools import product
+    from weekly_projections.lineup import lineup_is_legal
+    for rb, wr, te in product(range(1, 5), range(6), range(4)):
+        if rb + wr + te != 6:
+            continue
+        roster = [MFLPlayer(str(i), str(i), pos) for i, pos in enumerate(['QB', *['RB']*rb, *['WR']*wr, *['TE']*te, 'DEF'])]
+        if lineup_is_legal(roster, settings):
+            assigned = assign_lineup_slots(roster, settings, editor=True)
+            assert all(p and label != 'UNASSIGNED' for label, p in assigned)
+            assert {p.id for _, p in assigned} == {p.id for p in roster}
+    usual = [MFLPlayer(str(i),str(i),pos) for i,pos in enumerate(['QB','RB','RB','WR','WR','TE','TE','DEF'])]
+    assigned = assign_lineup_slots(usual, settings, editor=True)
+    assert all(p.position == label for label,p in assigned if label != 'FLEX')
+    partial = assign_lineup_slots(usual[:2], settings, editor=True)
+    assert len(partial) == 8 and sum(p is None for _,p in partial) == 6
+
+
+def test_other_leagues_keep_their_actual_slot_layout():
+    settings = MFLLineupSettings(8, (MFLLineupRule('QB',1,1), MFLLineupRule('RB',1,3),
+        MFLLineupRule('WR',2,3), MFLLineupRule('TE',1,2), MFLLineupRule('Def',1,1)))
+    assert lineup_slots(settings, editor=True) == lineup_slots(settings)
+
+
 def test_estimate_symmetric_missing_and_final_states():
     p = MFLPlayer('p','Player','QB')
     left = LiveTeamView('1','One',0,False,1,0,(LivePlayerView(p,0,'starter',3600,20),))

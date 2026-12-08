@@ -8,12 +8,14 @@
   </form>
   <form class="header-player-search" method="get" action="/moves" role="search">
     <input type="hidden" name="league" value="{{ league.id }}">
-    <label for="global-player-search"><span class="sr-only">Search every player in this league</span><input id="global-player-search" name="q" type="search" list="global-player-options" maxlength="80" autocomplete="off" placeholder="Search any player…"></label>
+    <label for="global-player-search"><span class="sr-only">Search every player in this league</span><input id="global-player-search" name="q" type="search" list="global-player-options" maxlength="80" autocomplete="off" aria-describedby="global-player-search-status" placeholder="Search any player…"></label>
     <datalist id="global-player-options" data-player-search-options></datalist>
+    <span id="global-player-search-status" class="sr-only" role="status"></span>
     <button type="submit" aria-label="Search players">Search</button>
   </form>
   <a class="all-leagues-link" href="/command-center?league={{ league.id }}">All leagues</a>
   <details class="site-options"><summary aria-label="Appearance and account options"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg><span>Settings</span></summary><div class="site-options-panel">
+    <a class="mobile-command-center-link" href="/command-center?league={{ league.id }}">All leagues &amp; command center →</a>
     <div data-theme-slot></div>
     <form class="ranking-settings" method="post" action="/preferences/rankings"><input type="hidden" name="csrf_token" value="{{ session.csrf_token }}"><input type="hidden" name="league" value="{{ league.id }}"><label><strong>Primary player ranking</strong><select name="ranking_preference">{% for value, label in ranking_preferences.items() %}<option value="{{ value }}" {% if session.ranking_preference == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label><button class="secondary-button">Save ranking</button><small>MFL scores, locks, and transactions remain authoritative.</small></form>
     <section class="pwa-settings" aria-labelledby="app-settings-title"><strong id="app-settings-title">Phone app</strong><button type="button" class="secondary-button" data-pwa-install hidden>Install Fantasy HQ</button><p data-ios-install hidden>On iPhone, tap Share, then <strong>Add to Home Screen</strong>.</p><button type="button" class="secondary-button" data-enable-notifications>Enable background alerts</button><button type="button" class="secondary-button" data-test-push hidden>Send test alert</button><button type="button" class="secondary-button" data-disable-notifications hidden>Disable background alerts</button><label><input type="checkbox" data-alert-pref="briefing"> Alert me to new briefing items</label><small>Opt-in Web Push can arrive while the app is closed. The private notification center names the affected players and lets you acknowledge or clear each alert; lock-screen previews stay private and never include MFL credentials.</small><span data-push-status role="status"></span></section>

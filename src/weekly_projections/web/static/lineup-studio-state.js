@@ -4,7 +4,7 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.LineupStudioState = api;
 })(typeof window === 'object' ? window : globalThis, () => {
-  const normalize = value => ({'D/ST':'DEF', DST:'DEF', K:'PK'}[value] || value);
+  const normalize = value => { const position = String(value || '').toUpperCase(); return ({'D/ST':'DEF', DST:'DEF', K:'PK'}[position] || position); };
   class Draft {
     constructor(players, specs, rules = [], savedVisible = true) {
       this.players = new Map(players.map(p => [p.id, {...p, position:normalize(p.position)}]));
@@ -25,7 +25,17 @@
         return count <= rule.maximum && (!full || count >= rule.minimum);
       });
     }
-    solve(ids, forcedId = null, forcedIndex = null) {
+    slotLabel(index) {
+      const slot = this.specs[index], player = this.players.get(this.assignment.get(index));
+      return slot?.preferred_position && player && player.position !== slot.preferred_position ? player.position : slot?.label;
+    }
+    choice(index, id) {
+      const position = this.players.get(id)?.position, label = normalize(this.slotLabel(index));
+      if (['QB','DEF','PK','TE'].includes(label) && position !== label) return null;
+      if (['RB','WR','FLEX'].includes(label) && !['RB','WR','TE'].includes(position)) return null;
+      return this.preview(index, id);
+    }
+    solve(ids, forcedId = null, forcedIndex = null, prefer = true) {
       if (ids.size > this.specs.length || [...ids].some(id => !this.players.has(id))) return null;
       const result = new Map();
       if (forcedId !== null) {
@@ -38,12 +48,13 @@
         const preferred = previous === undefined ? order : [previous, ...order.filter(i => i !== previous)];
         for (const index of preferred) {
           if (index === forcedIndex || seen.has(index) || !this.eligible(id, index)) continue;
+          if (prefer && this.specs[index].preferred_position && this.specs[index].preferred_position !== this.players.get(id).position) continue;
           seen.add(index);
           if (!result.has(index) || place(result.get(index), seen)) { result.set(index, id); return true; }
         }
         return false;
       };
-      for (const id of [...ids].sort()) if (id !== forcedId && !place(id, new Set())) return null;
+      for (const id of [...ids].sort()) if (id !== forcedId && !place(id, new Set())) return prefer ? this.solve(ids, forcedId, forcedIndex, false) : null;
       return result;
     }
     get lockUnknown() { return !this.savedVisible && [...this.players.values()].some(p => p.locked); }
@@ -62,7 +73,8 @@
       if (!this.protectedMembership(next) || !this.withinLimits(next)) return null;
       // A WR can replace an RB through FLEX reassignment while retaining every
       // other starter. Slot labels do not change MFL's starter/bench membership.
-      const assignment = (this.eligible(id, index) ? this.solve(next, id, index) : null) || this.solve(next);
+      const preferred = this.specs[index].preferred_position;
+      const assignment = (this.eligible(id, index) && (!preferred || preferred === player.position) ? this.solve(next, id, index) : null) || this.solve(next);
       return assignment ? {selected:next, assignment, previous, added:id} : null;
     }
     replace(index, id) {
