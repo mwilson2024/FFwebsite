@@ -1,15 +1,19 @@
 {% if error %}<p role="alert">{{ error }}{% include '_error_reference.html' %}</p><button type="button" data-hub-retry>Retry</button>
 {% elif section == 'briefing' %}
-<p class="hub-footnote">Week {{ week }} · personalized from your saved MFL lineup and official injury designations.</p><div class="briefing-list" data-briefing-alerts="{{ actions|length }}">{% for action in actions %}<article class="briefing-action {{ action.tone }}"><span aria-hidden="true">{{ '!' if action.tone in ['danger','warning'] else '✓' }}</span><div><strong>{{ action.title }}</strong><p>{{ action.detail }}</p></div><div class="notification-actions"><a href="{{ action.href }}">{{ action.label }} →</a>{% if action.id %}<form method="post" action="/notifications/acknowledge"><input type="hidden" name="csrf_token" value="{{ session.csrf_token }}"><input type="hidden" name="league" value="{{ league.id }}"><input type="hidden" name="action_id" value="{{ action.id }}"><button class="secondary-button">Acknowledge</button></form><form method="post" action="/notifications/clear"><input type="hidden" name="csrf_token" value="{{ session.csrf_token }}"><input type="hidden" name="league" value="{{ league.id }}"><input type="hidden" name="action_id" value="{{ action.id }}"><button class="text-button">Clear</button></form>{% endif %}</div></article>{% else %}<p class="empty-state">Nothing needs your attention right now.</p>{% endfor %}</div>
+{% with compact=true %}{% include '_alerts.html' %}{% endwith %}
+<p class="hub-footnote">Week {{ week }} · personalized from your saved MFL lineup and official injury designations.</p>
 {% elif section == 'matchup' %}
-<div class="hub-panel-heading"><p class="hub-footnote">{{ 'Last completed matchup' if showing_previous else 'Current matchup' }} · Week {{ week }}</p>{% if showing_previous %}<a href="/home?league={{ league.id }}&amp;matchup=current">View current Week {{ current_week }} →</a>{% elif current_week > 1 %}<a href="/home?league={{ league.id }}&amp;matchup=previous">View Week {{ current_week - 1 }} result →</a>{% endif %}</div>
+<nav class="matchup-period" aria-label="Matchup week">
+  <a href="/home?league={{ league.id }}&amp;matchup=current" {% if not showing_previous %}aria-current="page"{% endif %}>Current matchup · W{{ current_week }}</a>
+  {% if current_week > 1 %}<a href="/home?league={{ league.id }}&amp;matchup=previous" {% if showing_previous %}aria-current="page"{% endif %}>Last result · W{{ current_week - 1 }}</a>{% endif %}
+</nav>
 <p class="hub-footnote"><a href="/scores?league={{ league.id }}&amp;week={{ week }}">Week {{ week }} scores →</a>
   {% if score_verification %} · {% with verification=score_verification %}{% include '_feed_verification.html' %}{% endwith %}{% endif %}
 </p>
-<div class="hub-scoreboard">
+<a class="hub-scoreboard" href="/scores?league={{ league.id }}&amp;week={{ week }}">
   {% set forecast = matchup.forecast %}
   {% for team in matchup.teams %}<div><small>{{ 'YOUR TEAM' if team.franchise_id.zfill(4) == own else 'OPPONENT' }} · WEEK {{ week }}</small><h3>{{ team.name }}</h3><strong class="hub-score">{{ '%.2f'|format(team.score) }}</strong><p>{% if forecast and forecast.percentages[loop.index0] is not none %}{{ '%.2f'|format(forecast.percentages[loop.index0]) }}% {{ 'final result' if forecast.final else 'estimated win' }}{% else %}Win estimate unavailable{% endif %}</p><div class="hub-game-counts" aria-label="Starter game status"><span class="game-status-badge live">{{ team.starters_playing }} playing</span><span class="game-status-badge upcoming">{{ team.starters_left }} left</span><span class="game-status-badge final">{{ team.starters|length - team.starters_playing - team.starters_left }} final</span></div></div>{% endfor %}
-</div>
+</a>
 {% if forecast and not forecast.final %}<p class="hub-footnote">Win estimate is a projection-based approximation, not a calibrated probability.</p>{% endif %}
 {% for team in matchup.teams if team.franchise_id.zfill(4) == own %}
 <div class="hub-panel-heading"><h3>Saved MFL starters</h3><a href="/lineup?league={{ league.id }}&amp;week={{ current_week }}">{{ 'Manage Week ' ~ current_week if showing_previous else 'Manage' }} →</a></div>

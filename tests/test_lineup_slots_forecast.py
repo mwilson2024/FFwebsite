@@ -126,3 +126,19 @@ def test_league_points_are_not_blended_or_filled_by_generic_ml(monkeypatch):
     result = sources.projection_blend([MFLPlayer('a','A','QB'),MFLPlayer('b','B','RB')],year=2026,week=1,mfl_scores={'a':28.5})
     assert result.scores == {'a':28.5}
     assert result.ml_scores == {'a':100,'b':200}
+
+
+def test_editor_prefers_two_receivers_and_backs_with_grouped_limits():
+    settings = MFLLineupSettings(8, (
+        MFLLineupRule("QB", 1, 1), MFLLineupRule("RB", 1, 4),
+        MFLLineupRule("WR|TE", 2, 5), MFLLineupRule("D/ST", 1, 1),
+    ))
+    slots = lineup_slots(settings, editor=True)
+    assert [s["label"] for s in slots] == ["QB", "RB", "RB", "WR", "WR", "FLEX", "FLEX", "DEF"]
+    assert slots[3]["positions"] == ["TE", "WR"]
+    assert "TE" in slots[2]["positions"]
+    limited = MFLLineupSettings(8, (
+        MFLLineupRule("QB", 1, 1), MFLLineupRule("RB", 1, 1),
+        MFLLineupRule("WR|TE", 2, 5), MFLLineupRule("DST", 1, 1),
+    ))
+    assert sum(s["label"] == "RB" for s in lineup_slots(limited, editor=True)) == 1

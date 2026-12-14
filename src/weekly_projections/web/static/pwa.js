@@ -63,7 +63,12 @@
     } catch (error) { setStatus(error.message); }
   }));
   testButtons.forEach(button => button.addEventListener('click', async () => {
-    try { const response = await fetch('/api/push/test', {method:'POST',headers:{'X-CSRF-Token':csrf}}); if (!response.ok) { const problem = await response.json().catch(() => ({})); throw new Error(problem.detail || 'Test failed.'); } setStatus('Test alert sent.'); }
+    try {
+      const subscription = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+      if (!subscription) throw new Error('Enable background alerts on this device first.');
+      await postSubscription('/api/push/test', subscription);
+      setStatus('Test alert sent to this device.');
+    }
     catch (error) { setStatus(error.message); }
   }));
   disableButtons.forEach(button => button.addEventListener('click', async () => {
@@ -73,5 +78,7 @@
   refreshPushState().catch(() => {});
 
   const alertCount = Number(document.body.dataset.insightAlertCount || 0);
-  if ('setAppBadge' in navigator) alertCount ? navigator.setAppBadge(alertCount) : navigator.clearAppBadge();
+  if ('setAppBadge' in navigator && document.body.hasAttribute('data-insight-alert-count')) {
+    (alertCount ? navigator.setAppBadge(alertCount) : navigator.clearAppBadge()).catch(() => {});
+  }
 })();

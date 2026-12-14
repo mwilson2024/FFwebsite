@@ -209,7 +209,7 @@ def test_command_center_client_renders_both_live_team_panels():
     assert ".chance-change.is-up" in styles and ".chance-change.is-down" in styles
     assert "/static/command-center-live.css?v=3" in template
     assert "/static/command-center-polish.css?v=20261208-responsive-review" in template
-    assert "/static/command-center.js?v=20261214-verification" in template
+    assert "/static/command-center.js?v=20261214-pass2" in template
     assert "Tuesday starter injury roundup" in template
     assert "fetch('/api/command-center/injuries'" in script
     assert 'data-command-overview-filter="action"' in template

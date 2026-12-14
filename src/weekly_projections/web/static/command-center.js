@@ -170,6 +170,23 @@
     if (data.standing?.rank) meta.append(link(`#${data.standing.rank} of ${data.standing.teams} · ${data.standing.record || 'Record unavailable'} · PF ${data.standing.points_for ?? '—'}`, data.links.standings));
     else meta.append(element('span', '', data.standing?.unavailable ? 'Standings temporarily unavailable' : 'Standing unavailable'));
     body.append(meta);
+    const firstAlert = data.alerts[0];
+    const vacancies = data.lineup.open_slots;
+    const reviewUrl = `/transactions?league=${encodeURIComponent(data.league_id)}&view=reviews`;
+    let priority;
+    if (vacancies) {
+      priority = link(`Fill ${vacancies} starter slot${vacancies === 1 ? '' : 's'} before kickoff`, data.links.lineup);
+    } else if (firstAlert) {
+      priority = link(firstAlert.title, firstAlert.href);
+    } else if (!healthKnown) {
+      priority = link('Verify your lineup before kickoff', data.links.lineup);
+    } else if (data.local_reviews) {
+      priority = link('Continue a saved review', reviewUrl);
+    } else {
+      priority = link(data.game_state === 'Live' ? 'Follow live scoring' : 'View matchup', data.links.scores);
+    }
+    priority.className = 'command-priority';
+    body.append(priority);
 
     const matchup = element('section', 'command-score');
     const scoreHead = element('div', 'command-score-head'); scoreHead.append(element('span', '', data.team || 'Your team'), element('span', '', data.opponent));
@@ -191,7 +208,12 @@
     if (data.game_state !== 'Unavailable') matchup.append(gameCounts);
     matchup.append(element('small', '', reportLabel('Scores', data.reports?.scores)));
     body.append(matchup);
-    const liveBoxscore = renderLiveBoxscore(data); if (liveBoxscore) body.append(liveBoxscore);
+    const liveBoxscore = renderLiveBoxscore(data);
+    if (liveBoxscore) {
+      const players = element('details', 'command-disclosure');
+      players.append(element('summary', '', 'Live starters and points'), liveBoxscore);
+      body.append(players);
+    }
 
     const lineup = element('section', 'command-lineup');
     const lineupHead = element('div', 'command-section-title'); lineupHead.append(element('strong', '', 'Lineup health'), link('Manage', data.links.lineup));
@@ -206,15 +228,16 @@
     queue.append(queueHead, element('p', 'queue-loading', 'Checking MFL waivers and trades…'));
     const local = element('div', 'command-queue-chips');
     local.append(link(`${data.local_reviews} local review${data.local_reviews === 1 ? '' : 's'}`,
-      `/transactions?league=${encodeURIComponent(data.league_id)}#local-reviews`),
+      reviewUrl),
       link(`${data.watchlist_count} watched`, data.links.watchlist));
     queue.append(local); body.append(queue);
 
-    const alerts = element('section', 'command-alerts');
+    const alerts = element('details', 'command-alerts command-disclosure');
+    alerts.append(element('summary', '', `Lineup alerts (${data.alerts.length})`));
     const alertHead = element('div', 'command-section-title'); alertHead.append(element('strong', '', 'Action feed'), link('All alerts', data.links.insights)); alerts.append(alertHead);
     if (data.alerts.length) {
       const list = document.createElement('ul');
-      data.alerts.slice(0, 4).forEach(alert => { const row = element('li', `tone-${alert.tone}`); const copy = element('div'); copy.append(element('strong', '', alert.title), element('small', '', alert.detail)); row.append(copy, link(alert.label || 'Open', alert.href)); list.append(row); }); alerts.append(list);
+      data.alerts.forEach(alert => { const row = element('li', `tone-${alert.tone}`); const copy = element('div'); copy.append(element('strong', '', alert.title), element('small', '', alert.detail)); row.append(copy, link(alert.label || 'Open', alert.href)); list.append(row); }); alerts.append(list);
     } else if (healthKnown) alerts.append(element('p', 'all-clear', 'No urgent lineup or injury alert.'));
     else alerts.append(element('p', 'queue-warning', 'Check lineup and injuries before kickoff.'));
     alerts.append(element('small', '', reportLabel('Injuries', data.reports?.injuries)));
@@ -222,7 +245,7 @@
     body.append(alerts);
 
     const actions = document.createElement('nav'); actions.setAttribute('aria-label', `${data.name} quick actions`);
-    [['Matchup','scores'],['Lineup','lineup'],['Waivers','moves'],['Trades','trades'],['League home','home']].forEach(([label,key], index) => actions.append(link(label, data.links[key], index === 0 ? 'primary-action' : ''))); body.append(actions);
+    [['Matchup','scores'],['Lineup','lineup'],['Waivers','moves'],['Trades','trades'],['League home','home']].forEach(([label,key]) => actions.append(link(label, data.links[key]))); body.append(actions);
     content.replaceWith(body);
     if (queues.has(data.league_id)) renderQueue(card, queues.get(data.league_id));
     applyFilter(); updateSummary();

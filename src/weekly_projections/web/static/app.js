@@ -1,10 +1,4 @@
 (() => {
-  const leaguePicker = document.querySelector('.header-league-picker');
-  if (leaguePicker) {
-    leaguePicker.querySelector('select').addEventListener('change', () => leaguePicker.requestSubmit());
-    leaguePicker.querySelector('button').hidden = true;
-  }
-
   const syncPlayerAutocomplete = (input) => {
     const target = document.getElementById(input.dataset.playerAutocomplete || '');
     const list = document.getElementById(input.getAttribute('list') || '');

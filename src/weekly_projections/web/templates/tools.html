@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/static/rosters.css?v=3">
   <link rel="stylesheet" href="/static/tools.css?v=20260923-history-archive">
   <script src="/static/diagnostics.js" defer></script>
-  <script src="/static/app.js?v=20261027-progressive-player-card" defer></script>
+  <script src="/static/app.js?v=20261214-pass2" defer></script>
   {% include '_theme_assets.html' %}
 </head>
 <body class="tools-page">
@@ -20,20 +20,25 @@
     <header class="tools-hero"><div><p class="eyebrow">{{ league.name }}</p><h1>{{ page_title }}</h1></div>{% if page not in ['transactions','pending-claims','watchlist','compare'] %}<nav aria-label="League information"><a {% if page == 'schedule' %}class="active" aria-current="page"{% endif %} href="/schedule?league={{ league.id }}">Schedule</a><a {% if page == 'rules' %}class="active" aria-current="page"{% endif %} href="/rules?league={{ league.id }}">Rules</a><a {% if page == 'data-status' %}class="active" aria-current="page"{% endif %} href="/data-status?league={{ league.id }}">Data</a><a {% if page == 'guide' %}class="active" aria-current="page"{% endif %} href="/guide?league={{ league.id }}">Guide</a></nav>{% endif %}</header>
     {% if page in ['transactions','pending-claims'] %}{% include '_home_tabs.html' %}{% endif %}
     {% if page in ['watchlist','compare'] %}{% include '_roster_tabs.html' %}{% endif %}
-    {% if page in ['transactions','pending-claims'] %}<nav class="view-tabs" aria-label="Activity views"><a class="{{ 'active' if page == 'transactions' else '' }}" {% if page == 'transactions' %}aria-current="page"{% endif %} href="/transactions?league={{ league.id }}">Reviews &amp; history</a><a class="{{ 'active' if page == 'pending-claims' else '' }}" {% if page == 'pending-claims' %}aria-current="page"{% endif %} href="/transactions?league={{ league.id }}&amp;view=pending">Pending on MFL</a></nav>{% endif %}
+    {% if page in ['transactions','pending-claims'] %}{% include '_inbox_tabs.html' %}{% endif %}
     {% if page in ['watchlist','compare'] %}<nav class="view-tabs" aria-label="Player watch tools"><a class="{{ 'active' if page == 'watchlist' else '' }}" {% if page == 'watchlist' %}aria-current="page"{% endif %} href="/watchlist?league={{ league.id }}">Watchlist</a><a class="{{ 'active' if page == 'compare' else '' }}" {% if page == 'compare' %}aria-current="page"{% endif %} href="/watchlist?league={{ league.id }}&amp;view=compare">Compare players</a></nav>{% endif %}
     {% if error %}<div class="error" role="alert">{{ error }}{% include '_error_reference.html' %}</div>{% endif %}
 
     {% if page == 'transactions' %}
-      {% set review_count = pending_moves|length + pending_lineups|length + pending_trades|length %}
+      {% if inbox_view != 'receipts' %}
+      {% set review_count = pending_responses|length + pending_blocks|length + pending_moves|length + pending_lineups|length + pending_trades|length %}
       <section class="tool-card" id="local-reviews"><div class="tool-heading"><div><span class="card-kicker">ACTION CENTER</span><h2>Waiting for you</h2></div><a href="/transactions?league={{ league.id }}&amp;view=pending">Pending waivers &amp; trades →</a></div><p class="data-note">{{ review_count }} local review{{ '' if review_count == 1 else 's' }} waiting. Open a review to edit it or confirm with MFL.</p>
         <div class="pending-grid">
           {% for pending_id, preview in pending_moves %}<a href="/preview/{{ pending_id }}"><strong>Add {{ preview.add.name }}</strong><span>Drop {{ preview.drop.name }} · {% if preview.mode == 'fcfs' %}Immediate add/drop{% elif preview.mode == 'waiver' %}Priority waiver claim{% else %}Blind-bid waiver claim{% endif %}</span><small>Review not submitted to MFL</small></a>{% endfor %}
           {% for pending_id, preview in pending_lineups %}<a href="/lineup/preview/{{ pending_id }}"><strong>Week {{ preview.week }} lineup</strong><span>{{ preview.starters|length }} selected starters</span><small>Review not submitted to MFL</small></a>{% endfor %}
           {% for draft_id, draft in pending_trades %}<a href="/trades/review/{{ draft_id }}"><strong>Trade with {{ draft.target_name }}</strong><span>Review players, picks and comments</span><small>Offer not sent to MFL</small></a>{% endfor %}
+          {% for draft_id, draft in pending_blocks %}<a href="/trade-block/review/{{ draft_id }}"><strong>Review trade block</strong></a>{% endfor %}
+          {% for draft_id, draft in pending_responses %}<a href="/transactions/pending/review/{{ draft_id }}"><strong>{{ draft.title }}</strong><span>{{ draft.detail }}</span></a>{% endfor %}
           {% if not review_count %}<p class="empty-state">No local reviews are waiting for confirmation.</p>{% endif %}
         </div>
       </section>
+      {% endif %}
+      {% if inbox_view != 'reviews' %}
       <div class="tools-two-column">
         <section class="tool-card"><div class="tool-heading"><div><span class="card-kicker">THIS SESSION</span><h2>Receipts &amp; offers</h2></div></div><ol class="operation-list">
           {% for item in operations %}<li class="{{ item.status }}"><span class="status-dot" aria-hidden="true"></span><div><strong>{{ item.title }}</strong><p>{{ item.message }}</p><small>{{ item.kind|title }} · {{ item.status|title }}</small></div></li>{% endfor %}
@@ -46,6 +51,7 @@
         </ol></section>
       </div>
 
+      {% endif %}
     {% elif page == 'pending-claims' %}
       {% include '_pending_transactions.html' %}
 

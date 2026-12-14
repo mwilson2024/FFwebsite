@@ -1,0 +1,6 @@
+<nav class="inbox-tabs" aria-label="Inbox filters">
+  {% for key, label in [('alerts','Alerts'), ('reviews','Reviews'), ('pending','Pending on MFL'), ('receipts','Receipts')] %}
+  <a href="{{ '/insights' if key == 'alerts' else '/transactions' }}?league={{ league.id }}{% if key != 'alerts' %}&amp;view={{ key }}{% endif %}"
+     {% if inbox_view|default('alerts') == key %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>

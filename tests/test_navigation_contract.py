@@ -10,9 +10,9 @@ def test_navigation_groups_decision_tools_by_user_job():
     players = (ROOT / "templates/_roster_tabs.html").read_text(encoding="utf-8")
     header = (ROOT / "templates/_league_header.html").read_text(encoding="utf-8")
 
-    assert "Overview" in home and "Inbox &amp; alerts" in home
-    assert "Multi-week planner" in lineup and "Decision lab" in lineup
-    assert "Market &amp; research" in players
+    assert "Overview" in home and ">Inbox</a>" in home
+    assert "Multi-week" in lineup and "Decision" in lineup and "Safeguards" in lineup
+    assert ">Market</strong>" in players and ">Watchlist</strong>" in players
     assert "Watch &amp; compare" not in players
     assert 'action="/moves" role="search"' in header
     assert 'placeholder="Search any player' in header

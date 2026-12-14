@@ -252,9 +252,9 @@ def test_home_matchup_previous_view_links_back_to_current_week(monkeypatch) -> N
 
     assert response.status_code == 200
     assert requested == [2]
-    assert "Last completed matchup · Week 2" in response.text
+    assert "Last result · W2" in response.text
     assert '/home?league=11111&amp;matchup=current' in response.text
-    assert "View current Week 3" in response.text
+    assert "Current matchup · W3" in response.text
 
 
 def test_home_remembers_current_matchup_view_and_explains_the_change() -> None:
@@ -805,7 +805,7 @@ def test_rosters_tab_shows_every_member_and_groups_roster_tools(monkeypatch) -> 
     assert "Rival Quarterback" in response.text and "Lions Defense" in response.text
     assert 'id="roster-player-search"' not in response.text
     assert 'aria-current="page"><strong>Rosters</strong>' in response.text
-    assert "Market &amp; research" in response.text and "Waivers, watchlist &amp; compare" in response.text
+    assert "Market" in response.text and "Watchlist" in response.text
     top_nav = response.text.split('<nav class="section-nav"', 1)[1].split("</nav>", 1)[0]
     assert ">Players<" in top_nav and ">Rosters<" not in top_nav and ">Trades<" not in top_nav
 
@@ -1027,7 +1027,7 @@ def test_player_leaders_show_official_ranks_ownership_and_primary_rank(monkeypat
     assert "Hidden Linebacker" not in response.text
     assert "Combined MFL + ESPN + FantasyPros + CBS + ML ranks" in response.text
     tabs = response.text.split('<nav class="roster-tools"', 1)[1].split("</nav>", 1)[0]
-    assert tabs.index("Market &amp; research") < tabs.index("League leaders")
+    assert tabs.index("Market") < tabs.index("Watchlist") < tabs.index("Leaders")
     position_select = response.text.split('<select name="position">', 1)[1].split("</select>", 1)[0]
     assert position_select.index("WR + TE") < position_select.index("FLEX (RB + WR + TE)")
     assert position_select.rfind(">DEF<") > position_select.index("FLEX (RB + WR + TE)")
@@ -1308,7 +1308,7 @@ def test_notification_center_and_first_run_guide(monkeypatch) -> None:
     client.cookies.set("wp_session", "tools-alert")
     alerts = client.get("/notifications?league=88883")
     assert alerts.status_code == 200 and "Amon-Ra St. Brown" in alerts.text
-    assert "Acknowledge" in alerts.text and "Clear" in alerts.text
+    assert "Mark read" in alerts.text and "Dismiss" in alerts.text
     rejected = client.post("/notifications/acknowledge", data={
         "league": league.id, "action_id": action_id, "csrf_token": "wrong",
     }, follow_redirects=False)
@@ -1324,7 +1324,9 @@ def test_notification_center_and_first_run_guide(monkeypatch) -> None:
     assert cleared.status_code == 303
     assert current.notification_states[action_id] == "cleared"
     home = client.get("/home?league=88883")
-    assert "Which rankings should lead your player lists?" in home.text and "Inbox &amp; alerts" in home.text
+    assert "Which rankings should lead your player lists?" in home.text and ">Inbox</a>" in home.text
+    assert home.text.count('href="/insights?league=88883"') == 1
+    assert home.text.index("/hub/matchup") < home.text.index("Which rankings should lead")
     saved = client.post("/preferences/rankings", data={
         "league": "88883", "ranking_preference": "espn-ppr", "csrf_token": "csrf",
     }, follow_redirects=False)
@@ -2811,7 +2813,7 @@ def test_league_hq_renders_intelligence_and_tracks_session_side_bets(monkeypatch
     assert "Waiver wire intelligence" not in response.text
     assert "/static/league.css?v=20261208-compact-standings2" in response.text
     assert "What if the initial lineup stayed unchanged?" in response.text
-    assert "/static/interface.js?v=20261208-chrome-review" in response.text
+    assert "/static/interface.js?v=20261214-pass2" in response.text
     assert 'class="bracket-round bracket-round-3"' in response.text
     assert "Championship" in response.text
     assert "Projected advancement" in response.text

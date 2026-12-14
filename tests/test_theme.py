@@ -15,9 +15,9 @@ def test_all_pages_load_their_requested_theme_last():
         expected = (
             '/static/broadcast-timeline.css?v=20261119-bench-compact'
             if page.name == 'scores.html'
-            else '/static/lineup-studio.css?v=20261208-slot-picker2'
+            else '/static/lineup-studio.css?v=20261214-pass2'
             if page.name == 'lineup_studio.html'
-            else '/static/themes.css?v=20261014-context-widget'
+            else '/static/themes.css?v=20261214-pass2'
         )
         assert soup.select('link[rel="stylesheet"]')[-1]['href'] == expected, page.name
         assert len(soup.select('meta[name="theme-color"]')) == 1
@@ -106,13 +106,14 @@ def test_roster_tool_tabs_consolidate_research_and_keep_readable_active_text():
     root = Path(__file__).resolve().parents[1] / 'src/weekly_projections'
     css = (root / 'web/static/rosters.css').read_text(encoding='utf-8')
     tabs = (root / 'web/templates/_roster_tabs.html').read_text(encoding='utf-8')
-    assert 'grid-template-columns:repeat(4,minmax(0,1fr));' in css
+    themes = (root / 'web/static/themes.css').read_text(encoding='utf-8')
+    assert 'grid-template-columns:repeat(5,minmax(0,1fr));' in themes
     assert '.roster-tools a.active :is(strong,small)' in css
     assert 'color:var(--site-on-accent) !important;' in css
-    assert tabs.count('<a ') == 4
-    assert 'Market &amp; research' in tabs
+    assert tabs.count('<a ') == 5
+    assert '>Market</strong>' in tabs
     assert 'Watch &amp; compare' not in tabs
-    assert tabs.rfind('League leaders') > tabs.rfind('Trades')
+    assert tabs.rfind('Leaders') > tabs.rfind('Trades')
 
 
 def test_league_switcher_uses_one_control_height_on_every_page():

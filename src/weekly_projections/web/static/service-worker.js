@@ -24,10 +24,11 @@ self.addEventListener('fetch', event => {
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   event.waitUntil(clients.matchAll({type: 'window', includeUncontrolled: true}).then(windows => {
-    const destination = event.notification.data?.url || '/dashboard';
-    const existing = windows[0];
-    if (existing) return existing.focus().then(windowClient => windowClient.navigate(destination));
-    return clients.openWindow(destination);
+    const path = event.notification.data?.url;
+    const url = new URL(typeof path === 'string' && /^\/(?![\\/])/.test(path) ? path : '/dashboard', self.location.origin);
+    const destination = url.origin === self.location.origin ? url.href : self.location.origin + '/dashboard';
+    const existing = windows.find(client => client.url === destination);
+    return existing ? existing.focus() : clients.openWindow(destination);
   }));
 });
 

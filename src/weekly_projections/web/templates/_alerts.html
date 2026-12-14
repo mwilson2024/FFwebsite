@@ -1,0 +1,52 @@
+{% macro control(operation, label, items) %}
+<form action="/notifications/{{ operation }}" method="post" data-alert-action="{{ operation }}">
+  <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+  <input type="hidden" name="league" value="{{ league.id }}">
+  {% for item in items %}<input type="hidden" name="action_id" value="{{ item.id }}">{% endfor %}
+  <button class="{{ 'secondary-button' if operation.startswith('acknowledge') else 'text-button' }}">{{ label }}</button>
+</form>
+{% endmacro %}
+{% macro alert(action, seen=false) %}
+<article class="inbox-item {{ action.tone }}" {% if action.id %}data-alert-id="{{ action.id }}"{% endif %}>
+  <div><strong>{{ action.title }}</strong><p>{{ action.detail }}</p></div>
+  <div class="inbox-actions">
+    <a href="{{ action.href }}">{{ action.label }} →</a>
+    {% if action.id %}
+      {% if not seen %}{{ control('acknowledge','Mark read',[action]) }}{% endif %}
+      {{ control('clear','Dismiss',[action]) }}
+    {% endif %}
+  </div>
+</article>
+{% endmacro %}
+{% set actionable = actions|selectattr('id','defined')|list %}
+<section class="alert-list" data-briefing-alerts="{{ actionable|length }}">
+  <div class="alert-toolbar">
+    <strong tabindex="-1" data-alert-title>{{ 'Up next' if compact else 'Needs attention' }} · <span data-alert-count>{{ actionable|length }}</span></strong>
+    {% if not compact and actionable|length > 1 %}
+    <div class="inbox-actions" data-bulk>
+      {{ control('acknowledge-all','Mark all read',actionable) }}
+      {{ control('clear-all','Dismiss all',actionable) }}
+    </div>
+    {% endif %}
+  </div>
+  <div class="alert-feedback" role="status">
+    <span data-feedback></span>
+    <form method="post" action="/notifications/undo" data-alert-action="undo" hidden>
+      <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+      <input type="hidden" name="league" value="{{ league.id }}">
+      <input type="hidden" name="token"><button class="secondary-button">Undo</button>
+    </form>
+  </div>
+  <div class="inbox-items" data-active-alerts>
+    {% for action in actions %}{{ alert(action) }}{% endfor %}
+  </div>
+  <p data-alert-empty {% if actions %}hidden{% endif %}>No unread alerts.</p>
+  {% if not compact %}
+  <details class="acknowledged-notifications" {% if not acknowledged_actions %}hidden{% endif %}>
+    <summary>Read alerts (<span data-read-count>{{ acknowledged_actions|length }}</span>)</summary>
+    <div class="inbox-items" data-read-alerts>
+      {% for action in acknowledged_actions %}{{ alert(action,true) }}{% endfor %}
+    </div>
+  </details>
+  {% endif %}
+</section>

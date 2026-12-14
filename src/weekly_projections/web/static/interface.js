@@ -1,4 +1,17 @@
 (() => {
+  const leaguePicker = document.querySelector('.header-league-picker');
+  const leagueSelect = leaguePicker?.querySelector('select');
+  const leagueDirectory = document.querySelector('.all-leagues-link');
+  if (leagueSelect && leagueDirectory) {
+    leagueSelect.add(new Option('All leagues', '__all__'), 0);
+    leagueSelect.addEventListener('change', () => {
+      if (leagueSelect.value === '__all__') {
+        leaguePicker.reset();
+        window.location.assign(leagueDirectory.href);
+      } else leaguePicker.requestSubmit();
+    });
+    leaguePicker.querySelector('button').hidden = true;
+  }
   const main = document.querySelector('main');
   if (main) { main.id = 'main-content'; main.tabIndex = -1; }
   const options = document.querySelector('.site-options');

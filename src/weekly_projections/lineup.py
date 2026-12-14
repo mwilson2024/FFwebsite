@@ -94,6 +94,8 @@ def lineup_slots(settings: MFLLineupSettings, *, editor: bool = False) -> list[d
             return "FLEX"
         if len(positions) > 1 and positions <= {"QB", "RB", "WR", "TE"}:
             return "SUPERFLEX"
+        if positions == {"DEF", "DST"}:
+            return "DEF"
         return name.upper()
     slots = []
     extra_positions = set()
@@ -108,15 +110,23 @@ def lineup_slots(settings: MFLLineupSettings, *, editor: bool = False) -> list[d
     # into new MFL requirements. The original eligibility and min/max rules stay
     # authoritative; a different legal combination can still fill these slots.
     counts = {name: sum(slot["label"] == name for slot in slots) for name in ("QB", "RB", "WR", "DEF")}
-    maxima = {rule.name.upper(): rule.maximum for rule in settings.rules}
     if (editor and len(slots) == 8 and counts["QB"] == counts["DEF"] == 1
             and counts["RB"] <= 2 and counts["WR"] <= 2
-            and maxima.get("RB", 0) >= 2 and maxima.get("WR", 0) >= 2
+            and all(rule.maximum >= 2 * len(_position_tokens(rule.name) & {"RB", "WR"})
+                    for rule in settings.rules)
             and all(slot["label"] in {"QB", "RB", "WR", "FLEX", "DEF"} for slot in slots)):
         available = [slot for slot in slots if slot["label"] == "FLEX"]
         wanted = [pos for pos in ("RB", "WR") for _ in range(2 - counts[pos])]
-        if len(available) >= len(wanted) and all(pos in slot["positions"] for pos in wanted for slot in available):
-            for slot, position in zip(available, wanted):
+        # Reserve the narrowest eligible groups first (e.g. WR/TE before RB/WR/TE).
+        available.sort(key=lambda slot: len(set(slot["positions"]) & {"RB", "WR"}))
+        chosen = []
+        for position in wanted:
+            match = next((i for i, slot in enumerate(available) if position in slot["positions"]), None)
+            if match is None:
+                break
+            chosen.append(available.pop(match))
+        else:
+            for slot, position in zip(chosen, wanted):
                 slot.update(label=position, preferred_position=position)
             order = {name: i for i, name in enumerate(("QB", "RB", "WR", "FLEX", "DEF"))}
             slots.sort(key=lambda slot: order[slot["label"]])

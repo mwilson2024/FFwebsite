@@ -25,6 +25,21 @@
     document.querySelector('#studio-draft-notice').textContent =
       'The previous selections no longer fit this lineup. Check your starters and review again.';
   }
+  const weekToggle = $('#studio-week-toggle');
+  document.body.classList.add('studio-ready');
+  weekToggle.addEventListener('click', () => {
+    const open = document.body.classList.toggle('studio-show-controls');
+    weekToggle.setAttribute('aria-expanded', String(open));
+    if (open) $('#studio-week').focus();
+  });
+  const kickoffFormat = new Intl.DateTimeFormat(undefined, {weekday:'short',hour:'numeric',minute:'2-digit'});
+  function playerContext(row) {
+    const seconds = Number(row.querySelector('[data-kickoff]')?.dataset.kickoff);
+    const {position, team, opponent, gameLocked, reserve} = row.dataset;
+    return [position, team, opponent, seconds > 0 ? kickoffFormat.format(seconds * 1000) : '',
+      row.querySelector('.studio-injury')?.textContent, reserve, gameLocked === 'true' ? 'Locked' : '']
+      .filter(Boolean).join(' · ');
+  }
   const mobile = window.matchMedia('(max-width:760px)');
   const slots = $('#studio-slots'), instruction = $('#studio-instruction'), picker = $('#studio-picker');
   let activeSlot = null, filter = 'all', mobileView = 'starters', pickerOrigin = null;
@@ -85,10 +100,10 @@
       (points(b.dataset.playerId) ?? -Infinity) - (points(a.dataset.playerId) ?? -Infinity));
     for (const row of candidates) {
       const id = row.dataset.playerId, item = make('button','studio-picker-choice');
-      item.type = 'button'; item.setAttribute('aria-label', `Start ${name(id)}`);
+      item.type = 'button'; item.setAttribute('aria-label', `Start ${name(id)}, ${playerContext(row)}`);
       item.append(avatar(row));
       const copy = make('span'); copy.append(make('strong','',name(id)));
-      copy.append(make('small','',`${row.dataset.position} · ${row.dataset.team} · ${row.dataset.opponent}`));
+      copy.append(make('small','',playerContext(row)));
       copy.append(make('small','',row.querySelector('[data-studio-usage]').textContent));
       const value = points(id), old = points(current), score = make('span','',formatted(value));
       score.append(make('small','',!current ? 'Projected points' : value !== null && old !== null && old !== undefined ? `${signed(value-old)} projected edge` : 'Projection comparison unavailable'));
@@ -109,10 +124,10 @@
       slot.append(make('span','studio-slot-label',label));
       const select = make('button','studio-slot-select'); select.type = 'button';
       select.dataset.slotSelect = String(index); select.disabled = Boolean(player?.fixed) || draft.lockUnknown;
-      select.setAttribute('aria-pressed',String(index===activeSlot)); select.setAttribute('aria-label',`${row ? 'Select' : 'Fill'} ${label} slot: ${name(id)}`);
+      select.setAttribute('aria-pressed',String(index===activeSlot)); select.setAttribute('aria-label',`${row ? 'Select' : 'Fill'} ${label} slot: ${name(id)}${row ? ', ' + playerContext(row) : ''}`);
       if (row) select.append(avatar(row));
       const copy = make('span'); copy.append(make('strong','',name(id)));
-      copy.append(make('small','',row ? `${row.dataset.team} · ${player.fixed ? (row.dataset.reserve || 'Locked') : row.dataset.opponent}` : 'Tap to choose a starter'));
+      copy.append(make('small','',row ? playerContext(row) : 'Tap to choose a starter'));
       select.append(copy); select.addEventListener('click',()=>{ if (mobile.matches || !row) showPicker(index,select); else selectSlot(index); });
       const score = make('span','studio-slot-points',formatted(points(id))); score.append(make('small','','proj'));
       slot.append(select,score);
@@ -151,6 +166,8 @@
     $('#studio-projection').textContent = `${formatted(total)}${total === null ? '' : ' pts'}`;
     $('#studio-gain').textContent = total === null || saved === null ? '—' : `${signed(total-saved)} pts`;
     $('#studio-draft-status').textContent = draft.changes ? `${draft.changes} draft ${draft.changes === 1 ? 'change' : 'changes'}` : form.dataset.savedVisible==='true' ? 'Saved on MFL' : 'New draft';
+    form.dataset.lockUnknown = String(draft.lockUnknown);
+    form.dataset.dirty = String(Boolean(draft.changes));
     $('#studio-reset').disabled = !draft.changes;
     $('#studio-validation').textContent = draft.lockUnknown ? 'MFL has not exposed the locked players’ saved status. Sync before editing.' :
       `${draft.selected.size} / ${specs.length} starters · ${draft.valid ? (draft.changes ? `${draft.changes} ${draft.changes===1?'change':'changes'} ready to review` : 'Ready to review') : 'Fill each legal slot to review'}`;

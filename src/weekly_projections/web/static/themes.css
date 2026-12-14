@@ -163,3 +163,68 @@ html[data-theme="pistons"] .arena-scoreboard { background:linear-gradient(120deg
   .matchup-picker { align-items:end; }
   .matchup-picker button { padding:.7rem; }
 }
+
+/* Keep the selected tab legible even inside themed panels. */
+html[data-theme] body :is(.context-tabs,.view-tabs,.score-view-switch,.roster-tools,.section-nav,.inbox-tabs,.matchup-period) a:is(.active,[aria-current="page"]) {
+  background:var(--site-accent) !important; color:var(--site-on-accent) !important;
+}
+html[data-theme] body .roster-tools a.active :is(strong,small) { color:var(--site-on-accent) !important; }
+html[data-theme] body .roster-tools { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); }
+@media(max-width:760px) {
+  html[data-theme] body .roster-tools { padding:3px; gap:0; grid-template-columns:1fr 1fr 1.26fr .94fr 1fr; }
+  html[data-theme] body .roster-tools a { display:grid; min-width:0; min-height:44px; place-items:center; padding:0; }
+  html[data-theme] body .roster-tools a strong { font-size:clamp(10px,3vw,13px); white-space:nowrap; }
+  html[data-theme] body .roster-tools a small { display:none; }
+}
+
+.inbox-tabs,.matchup-period {
+  display:flex; gap:4px; background:var(--site-panel); border:1px solid var(--site-line);
+  padding:4px; border-radius:12px; margin:0 0 14px;
+}
+.inbox-tabs a,.matchup-period a {
+  display:grid; place-items:center; text-align:center; padding:6px 4px; flex:1 auto;
+  font-size:14px; font-weight:700; min-height:42px; border-radius:8px; text-decoration:none;
+}
+.hub-side,.hub-matchup { min-width:0; }
+.hub-matchup a.hub-scoreboard { text-decoration:none; color:var(--site-text); }
+.hub-matchup a.hub-scoreboard:hover { outline:1px solid var(--site-accent); border-radius:12px; }
+.alert-list [hidden] { display:none !important; }
+.alert-list .inbox-item { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding:14px 0; border-bottom:1px solid var(--site-line); }
+.alert-list .inbox-item p { margin:4px 0; line-height:1.45; color:var(--site-muted); }
+.alert-toolbar,.alert-feedback,.alert-list .inbox-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.alert-toolbar { justify-content:space-between; }
+.alert-toolbar>strong { font-size:18px; }
+.alert-list .inbox-actions a { margin-right:auto; font-weight:700; }
+.alert-list form { margin:0; }
+html[data-theme] body .alert-list form button { min-height:44px; padding:6px 10px; font-size:13px; border-radius:8px; background:var(--site-panel); border:1px solid var(--site-line); color:var(--site-link); }
+.alert-list details summary { padding:14px 0; cursor:pointer; }
+.alert-list .alert-feedback { color:var(--site-muted); font-size:13px; }
+.briefing-panel [data-active-alerts] article~article { display:none; }
+@media(max-width:850px) {
+  .hub-page .hub-grid { display:flex; flex-direction:column; gap:0; align-items:stretch; }
+  .hub-page .hub-side { display:contents; }
+  .hub-page .briefing-panel { order:-1; }
+  .inbox-tabs a,.matchup-period a { font-size:clamp(11px,3vw,13px); min-height:44px; }
+  .hub-page .hub-hero, .insights-page .insights-hero { margin-bottom:10px; gap:8px; }
+  .hub-page .hub-hero-actions, .insights-page .insights-hero a.primary-link { display:none; }
+  .hub-page .context-tabs, .insights-page .context-tabs { margin-bottom:10px; }
+  .hub-page .briefing-panel .hub-footnote { font-size:12px; margin-bottom:0; }
+  .inbox-actions a { display:flex; align-items:center; min-height:44px; font-size:14px; }
+  .inbox-actions button { font-size:12px; }
+  html[data-theme] body .lineup-context-tabs { margin:0 0 8px; padding:3px; gap:1px; }
+  html[data-theme] body .lineup-context-tabs a { padding:4px 2px; font-size:clamp(10px,3vw,13px); }
+  .lineup-context-tabs .tab-extra { display:none; }
+}
+
+.alert-list .inbox-item { border-left:3px solid var(--site-line); margin:10px 0; padding:10px 12px; border-radius:6px; background:var(--site-hover); }
+.alert-list .inbox-item.danger { border-left-color:var(--site-danger,#e36453); }
+.alert-list .inbox-item.warning { border-left-color:var(--site-accent); }
+.alert-list .inbox-item strong { color:var(--site-text); }
+.alert-list .inbox-item p { overflow-wrap:anywhere; }
+
+html[data-theme] .command-card a.command-priority {
+  display:flex; align-items:center; justify-content:center; text-align:center; min-height:44px;
+  padding:8px 12px; border-radius:10px; font-weight:750; text-decoration:none;
+  background:var(--site-accent); color:var(--site-on-accent);
+}
+.command-card .command-disclosure summary { cursor:pointer; padding:12px 0; min-height:44px; font-weight:700; }

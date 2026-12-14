@@ -839,6 +839,8 @@ class BrowserSession:
     depth_snapshots: dict[str, dict[str, int]] = field(default_factory=dict)
     watchlists: dict[str, set[str]] = field(default_factory=dict)
     notification_states: dict[str, str] = field(default_factory=dict)
+    notification_undo: dict[str, tuple[str, dict[str, str]]] = field(default_factory=dict)
+    full_notification_ids: dict[str, set[str]] = field(default_factory=dict)
     active_notification_ids: dict[str, set[str]] = field(default_factory=dict)
     assistant_chats: dict[str, list[AssistantTurn]] = field(default_factory=dict)
     assistant_request_times: list[float] = field(default_factory=list)
@@ -4464,6 +4466,8 @@ def _prepare_notifications(
     league_id: str,
     week: int | None,
     actions: list[dict],
+    *,
+    partial: bool = False,
 ) -> tuple[list[dict], list[dict]]:
     """Attach identities and apply this session's acknowledge/clear choices."""
     active: list[dict] = []
@@ -4484,6 +4488,11 @@ def _prepare_notifications(
             acknowledged.append(action)
         elif state != "cleared":
             active.append(action)
+    # Home skips weather. Its smaller result must not invalidate a full Inbox open in another tab.
+    if partial:
+        actionable_ids.update(current.full_notification_ids.get(str(league_id), set()))
+    else:
+        current.full_notification_ids[str(league_id)] = actionable_ids.copy()
     current.active_notification_ids[str(league_id)] = actionable_ids
     # Notification choices are intentionally session-only, but still bounded.
     if len(current.notification_states) > 500:
@@ -4603,26 +4612,33 @@ def _load_insights(
             })
     for team, outlook in weather.items():
         if outlook.caution:
-            player_names = ", ".join(
-                item.player.name for item in lineup.players
-                if item.currently_starting and canonical_team(item.player.team) == team
-            )[:120]
+            affected = [item.player for item in lineup.players
+                        if item.currently_starting and canonical_team(item.player.team) == team]
+            player_names = ", ".join(player.name for player in affected)[:120]
             if not player_names:
                 continue
             actions.append({
                 "tone": "warning", "title": f"Weather watch: {player_names or team}",
                 "detail": f"{outlook.label}; {outlook.temperature_f or '—'}°F, {outlook.precipitation_percent or 0:.0f}% precipitation, {outlook.wind_mph or 0:.0f} mph wind.",
-                "href": f"/insights?league={selected.id}#weather", "label": "See forecast",
+                "href": f"/insights?league={selected.id}#weather-{affected[0].id}", "label": "See forecast",
                 "subject_id": f"weather:{team}",
             })
+    injury_check = getattr(client, "injury_verification", None)
+    if not actions and injury_check and (injury_check.get("stale") or injury_check.get("state") == "unavailable"):
+        actions.append({
+            "tone": "good", "title": "Injury status needs verification",
+            "detail": "The latest injury report could not be confirmed. Check starters before kickoff.",
+            "href": f"/lineup?league={selected.id}&week={week}", "label": "Check lineup",
+        })
     if not actions:
         actions.append({
             "tone": "good", "title": "No urgent roster alerts",
             "detail": "Your saved lineup has no visible open slots or high-priority MFL injury conflicts.",
             "href": f"/lineup?league={selected.id}&week={week}", "label": "Check lineup",
         })
+    actions.sort(key=lambda action: {"danger": 0, "warning": 1}.get(action["tone"], 2))
     active_actions, acknowledged_actions = _prepare_notifications(
-        current, selected.id, week, actions[:8],
+        current, selected.id, week, actions, partial=not include_external,
     )
     reference_by_player = {item.player_id: item for item in accuracy.references}
     reference_rows = [
@@ -4647,9 +4663,7 @@ def _load_insights(
         "injury_verification": getattr(client, "injury_verification", None),
         "rows": rows, "actions": active_actions,
         "acknowledged_actions": acknowledged_actions,
-        "alert_count": sum(
-            action["tone"] in {"danger", "warning"} for action in active_actions
-        ),
+        "alert_count": sum("id" in action for action in active_actions),
         "depth_updated": depth_updated,
         "accuracy": accuracy, "projection_tracker": _projection_tracker_summary(accuracy),
         "reference_rows": reference_rows, "errors": errors,
@@ -5585,7 +5599,8 @@ def _command_center_league_payload(
     with review_draft_lock:
         reviews = [*current.pending_moves.values(), *current.pending_lineups.values()]
     with trade_send_lock:
-        reviews.extend(item for item in current.trades.values() if item.status == "draft")
+        reviews.extend(item for group in (current.trades, current.blocks, current.pending_actions)
+                       for item in group.values() if item.status == "draft")
     return {
         **payload,
         "local_reviews": sum(item.league_id == selected.id for item in reviews),
@@ -5675,7 +5690,7 @@ def _build_command_center_league_payload(
             record = f"{standing.get('h2hw', '—')}-{standing.get('h2hl', '—')}"
             if str(standing.get("h2ht", "0")) not in {"0", "—", ""}:
                 record += f"-{standing['h2ht']}"
-        alerts = list(insight["actions"][:5])
+        alerts = [item for item in insight["actions"] if item.get("tone") != "good"]
         danger_count = sum(item["tone"] == "danger" for item in alerts)
         warning_count = sum(item["tone"] == "warning" for item in alerts)
         game_state = matchup.game_state if matchup else "Unavailable"
@@ -5733,7 +5748,7 @@ def _build_command_center_league_payload(
                 "tone": item["tone"], "title": item["title"], "detail": item["detail"],
                 "href": item["href"], "label": item.get("label", "Open"),
             } for item in alerts],
-            "alert_count": danger_count + warning_count,
+            "alert_count": len(alerts),
             "lineup": {
                 "starters": len(lineup.current_starters), "required": settings.starter_count,
                 "open_slots": open_slots, "changes": changes,
@@ -6392,7 +6407,7 @@ def insights_page(request: Request, league: str):
         context.setdefault("ranking_label", _RANKING_PREFERENCES[current.ranking_preference])
         context.setdefault("depth_updated", "")
         context.setdefault("reference_rows", ())
-        context.setdefault("alert_count", len(context["actions"]))
+        context.setdefault("alert_count", sum("id" in action for action in context["actions"]))
         context.setdefault("week", None)
         context.update(session=current, league=selected, active_tool="home", error=None)
     except (MFLApiError, ValueError, requests.RequestException) as error:
@@ -6549,19 +6564,22 @@ def transactions_page(
     activity: tuple[MFLTransaction, ...] = ()
     catalog: dict[str, MFLPlayer] = {}
     error = ""
-    try:
-        activity = _cached_session_read(
-            current, selected.id, "activity",
-            lambda: client.transactions(days=30, count=300), ttl=90, stale_ttl=3600,
-        )
-        catalog = _cached_session_read(
-            current, "mfl-global", "players", client.players,
-            ttl=86400, stale_ttl=_LEAGUE_STATIC_STALE_TTL, shared=True,
-        )
-        current.player_catalog = catalog
-    except MFLApiError as exc:
-        _log_provider_error_once(current, selected.id, "transactions_page_unavailable", exc)
-        error = "MFL activity is temporarily unavailable. Your current-session receipts are still shown."
+    if view not in {"reviews", "receipts"}:
+        view = "overview"
+    if view != "reviews":
+        try:
+            activity = _cached_session_read(
+                current, selected.id, "activity",
+                lambda: client.transactions(days=30, count=300), ttl=90, stale_ttl=3600,
+            )
+            catalog = _cached_session_read(
+                current, "mfl-global", "players", client.players,
+                ttl=86400, stale_ttl=_LEAGUE_STATIC_STALE_TTL, shared=True,
+            )
+            current.player_catalog = catalog
+        except MFLApiError as exc:
+            _log_provider_error_once(current, selected.id, "transactions_page_unavailable", exc)
+            error = "MFL activity is temporarily unavailable. Your current-session receipts are still shown."
     own_id = selected.franchise_id.zfill(4)
     own_activity = [item for item in activity if own_id in item.franchise_ids]
     operations = sorted(
@@ -6589,11 +6607,15 @@ def transactions_page(
     ]
     return templates.TemplateResponse(request=request, name="tools.html", context={
         "session": current, "league": selected, "active_tool": "transactions",
-        "page": "transactions", "page_title": "My activity", "error": error,
+        "page": "transactions", "inbox_view": view, "page_title": "My activity" if view == "overview" else "Inbox", "error": error,
         "activity": own_activity, "catalog": catalog, "operations": operations,
         "trades": [(key, draft) for key, draft in trades if draft.status != "draft"],
         "pending_trades": [(key, draft) for key, draft in trades if draft.status == "draft"],
-        "blocks": blocks, "pending_moves": pending_moves,
+        "blocks": [(key, draft) for key, draft in blocks if draft.status != "draft"],
+        "pending_responses": [(key, draft) for key, draft in current.pending_actions.items()
+                              if draft.league_id == selected.id and draft.status == "draft"],
+        "pending_blocks": [(key, draft) for key, draft in blocks if draft.status == "draft"],
+        "pending_moves": pending_moves,
         "pending_lineups": pending_lineups, "activity_time": _activity_time,
     })
 
@@ -6691,7 +6713,7 @@ def _pending_transactions_page(request: Request, league: str, *, check: str | No
         })
     return templates.TemplateResponse(request=request, name="tools.html", context={
         "session": current, "league": selected, "active_tool": "transactions",
-        "page": "pending-claims", "page_title": "Pending waivers & trades",
+        "page": "pending-claims", "inbox_view": "pending", "page_title": "Pending waivers & trades",
         "claims": claims, "trade_rows": trade_rows, "catalog": catalog,
         "error": "", "waiver_verification": waiver_verification,
         "trade_verification": trade_verification,
@@ -7050,68 +7072,57 @@ def notifications_page(request: Request, league: str):
     return RedirectResponse(f"/insights?league={selected.id}#action-center", status_code=303)
 
 
-def _update_notification_state(
-    current: BrowserSession, league_id: str, action_id: str, state: str,
-) -> None:
-    if not re.fullmatch(r"[0-9a-f]{24}", action_id):
-        raise HTTPException(status_code=400, detail="Choose a valid alert")
-    if action_id not in current.active_notification_ids.get(league_id, set()):
-        raise HTTPException(status_code=404, detail="This alert is no longer active")
-    current.notification_states[action_id] = state
+def _notification_result(request: Request, current: BrowserSession, league_id: str, token: str = ""):
     _clear_report_cache(current, league_id, "home-briefing", "command-center")
+    if "application/json" in request.headers.get("accept", ""):
+        return {"ok": True, "undo": token}
+    return RedirectResponse(f"/insights?league={league_id}#action-center", status_code=303)
 
 
-@app.post("/notifications/acknowledge")
-def acknowledge_notification(
-    request: Request,
-    league: str = Form(...),
-    action_id: str = Form(...),
-    csrf_token: str = Form(...),
+@app.post("/notifications/undo")
+def undo_dismissal(
+    request: Request, league: str = Form(...), csrf_token: str = Form(...), token: str = Form(...),
 ):
     current = _require_session(request)
     _check_csrf(current, csrf_token)
-    selected = _league(current, league)
-    _update_notification_state(current, selected.id, action_id, "acknowledged")
-    return RedirectResponse(
-        f"/insights?league={selected.id}#action-center", status_code=303,
-    )
+    league_id = _league(current, league).id
+    saved = current.notification_undo.get(league_id)
+    if not saved or not token.isascii() or not secrets.compare_digest(saved[0], token):
+        raise HTTPException(status_code=409, detail="This dismissal can no longer be undone")
+    del current.notification_undo[league_id]
+    current.notification_states.update(saved[1])
+    return _notification_result(request, current, league_id)
 
 
-@app.post("/notifications/clear")
-def clear_notification(
+@app.post("/notifications/{operation}")
+def update_notifications(
     request: Request,
+    operation: Literal["acknowledge", "clear", "acknowledge-all", "clear-all"],
     league: str = Form(...),
-    action_id: str = Form(...),
     csrf_token: str = Form(...),
+    action_id: list[str] = Form(...),
 ):
     current = _require_session(request)
     _check_csrf(current, csrf_token)
-    selected = _league(current, league)
-    _update_notification_state(current, selected.id, action_id, "cleared")
-    return RedirectResponse(
-        f"/insights?league={selected.id}#action-center", status_code=303,
-    )
-
-
-@app.post("/notifications/{operation}-all")
-def update_all_notifications(
-    request: Request,
-    operation: str,
-    league: str = Form(...),
-    csrf_token: str = Form(...),
-):
-    current = _require_session(request)
-    _check_csrf(current, csrf_token)
-    selected = _league(current, league)
-    if operation not in {"acknowledge", "clear"}:
-        raise HTTPException(status_code=404)
-    state = "acknowledged" if operation == "acknowledge" else "cleared"
-    for action_id in current.active_notification_ids.get(selected.id, set()):
-        current.notification_states[action_id] = state
-    _clear_report_cache(current, selected.id, "home-briefing", "command-center")
-    return RedirectResponse(
-        f"/insights?league={selected.id}#action-center", status_code=303,
-    )
+    league_id = _league(current, league).id
+    ids = set(action_id)
+    if not operation.endswith("-all") and len(ids) != 1:
+        raise HTTPException(status_code=400, detail="Choose a single alert")
+    if any(not re.fullmatch(r"[0-9a-f]{24}", key) for key in ids):
+        raise HTTPException(status_code=400, detail="Choose a valid alert")
+    if not ids <= current.active_notification_ids.get(league_id, set()):
+        raise HTTPException(status_code=404, detail="This alert is no longer active")
+    previous = {key: current.notification_states.get(key, "active") for key in ids}
+    if "cleared" in previous.values():
+        raise HTTPException(status_code=409, detail="Alert already dismissed")
+    token = ""
+    state = "acknowledged"
+    if operation.startswith("clear"):
+        state = "cleared"
+        token = secrets.token_urlsafe(16)
+        current.notification_undo[league_id] = (token, previous)
+    current.notification_states.update(dict.fromkeys(ids, state))
+    return _notification_result(request, current, league_id, token)
 
 
 @app.get("/schedule", response_class=HTMLResponse)
@@ -10083,19 +10094,20 @@ def unsubscribe_push(request: Request, payload: PushSubscriptionRequest):
 
 
 @app.post("/api/push/test")
-def test_push(request: Request):
+def test_push(request: Request, payload: PushSubscriptionRequest):
     current = _require_session(request)
     _check_csrf(current, request.headers.get("x-csrf-token", ""))
     try:
         stored = _persistent_store().load_push_subscriptions(current.owner_fingerprint)
-        if not stored:
+        device = next((item for item in stored if item["subscription"]["endpoint"] == payload.endpoint), None)
+        if not device:
             raise ValueError("Enable background alerts on this device first")
         send_web_push(
-            stored[0]["subscription"], title="Fantasy HQ background alerts are ready",
-            body="Test succeeded. Open Fantasy HQ to review detailed player alerts and their acknowledge or clear controls.",
+            device["subscription"], title="Fantasy HQ background alerts are ready",
+            body="Test succeeded. Open Fantasy HQ to review detailed player alerts and mark them read or dismiss them.",
             url=(
-                f"/notifications?league={stored[0].get('league_id')}"
-                if stored[0].get("league_id") else "/dashboard?source=pwa-briefing"
+                f"/notifications?league={device.get('league_id')}"
+                if device.get("league_id") else "/dashboard?source=pwa-briefing"
             ),
             tag="fantasy-hq-test",
         )
