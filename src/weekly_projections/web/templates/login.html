@@ -27,6 +27,9 @@
         <p class="helper">Your leagues will appear automatically after sign-in.</p>
       </div>
       {% if error %}<div class="error" role="alert">{{ error }}{% include '_error_reference.html' %}</div>{% endif %}
+      {% if restore_failed %}
+      <p role="status">We couldn’t check your saved sign-in. <a href="/">Try again</a> or sign in below.</p>
+      {% endif %}
       <form method="post" action="/login" class="stack" data-mfl-login>
         <input type="hidden" name="login_csrf" value="{{ login_csrf }}">
         <div class="login-method-fields" data-login-fields="password"><label>Username or email

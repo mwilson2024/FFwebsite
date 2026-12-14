@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -861,6 +862,7 @@ class BrowserSession:
     onboarding_complete: bool = False
     ranking_setup_complete: bool = False
     remember_token: str = ""
+    remember_save_failed: bool = False
     owner_fingerprint: str = ""
     created_at: float = field(default_factory=time.monotonic)
 
@@ -984,6 +986,16 @@ async def secure_local_responses(request: Request, call_next):
                 response = HTMLResponse("Cross-site request rejected", status_code=403)
             else:
                 response = await call_next(request)
+                # A bookmark can fail query validation before its handler checks
+                # auth. Keep API and embedded fragment errors machine-readable.
+                route = request.scope.get("route")
+                navigation = request.headers.get("sec-fetch-mode") == "navigate"
+                if (response.status_code in {401, 422}
+                        and getattr(route, "response_class", None) is HTMLResponse
+                        and request.url.path != "/login"
+                        and (navigation or (request.method == "GET" and not request.url.path.startswith("/hub/")))):
+                    if not await run_in_threadpool(_session, request):
+                        response = RedirectResponse("/", status_code=303)
         except Exception as error:
             caught_exception = True
             log_error("unhandled_request_error", error, status=500)
@@ -1007,15 +1019,18 @@ async def secure_local_responses(request: Request, call_next):
     response.headers["X-Error-Reference"] = request_id
     # Device-local navigation preference only. It never grants league access,
     # stores credentials, or follows background widget requests.
-    current = _session(request)
+    # Only routes that requested a session should restore one. Re-reading
+    # pre-login cookies here could overwrite a newly issued sign-in, and asset
+    # requests could race the page to create sessions with different CSRF tokens.
+    current = getattr(request.state, "browser_session", None)
     restored_id = getattr(request.state, "restored_session_id", "")
     if restored_id:
         response.set_cookie(
             "wp_session", restored_id, max_age=8 * 60 * 60, path="/",
-            httponly=True, samesite="strict", secure=_secure_cookies(request),
+            httponly=True, samesite="lax", secure=_secure_cookies(request),
         )
     if getattr(request.state, "invalid_remember_token", False):
-        response.delete_cookie("wp_remember", path="/", httponly=True, samesite="strict", secure=_secure_cookies(request))
+        response.delete_cookie("wp_remember", path="/", httponly=True, samesite="lax", secure=_secure_cookies(request))
     league_id = request.query_params.get("league")
     if (current and request.method == "GET" and response.status_code == 200
             and request.url.path in {"/home", "/command-center", "/simulator", "/lineup", "/rosters", "/moves", "/scores", "/trades", "/standings", "/league", "/insights", "/planner", "/transactions", "/transactions/pending", "/watchlist", "/compare", "/notifications", "/schedule", "/rules", "/data-status", "/guide", "/assistant"}
@@ -2315,7 +2330,9 @@ def _session(request: Request) -> BrowserSession | None:
             restored = _session_from_remembered(store.restore(remember_token) or {})
         except Exception as error:
             log_error("remembered_session_restore_failed", error)
-            restored = None
+            # Storage failure says nothing about the validity of this device.
+            request.state.remember_restore_failed = True
+            return None
         if restored:
             cookie_preference = request.cookies.get("wp_rankings", "")
             if store is not None:
@@ -5271,14 +5288,15 @@ def home(request: Request):
     response = templates.TemplateResponse(
         request=request,
         name="login.html",
-        context={"error": None, "year": 2026, "login_csrf": login_csrf},
+        context={
+            "error": None, "year": 2026, "login_csrf": login_csrf,
+            "restore_failed": getattr(request.state, "remember_restore_failed", False),
+        },
     )
     response.set_cookie(
         "wp_login_csrf", login_csrf, max_age=600, path="/", httponly=True,
         samesite="strict", secure=_secure_cookies(request),
     )
-    if getattr(request.state, "invalid_remember_token", False):
-        response.delete_cookie("wp_remember", path="/")
     return response
 
 
@@ -5363,6 +5381,7 @@ def login(
                 )
             except Exception as error:
                 log_error("remembered_session_create_failed", error)
+                current.remember_save_failed = True
         elif os.environ.get("WP_DATABASE_URL", "").strip():
             try:
                 _persistent_store().sync_account(
@@ -5411,7 +5430,9 @@ def login(
         "wp_session",
         session_id,
         httponly=True,
-        samesite="strict",
+        # Permit top-level links opened from mail or a mobile notification.
+        # Writes still require same-origin checks and a valid CSRF token.
+        samesite="lax",
         secure=_secure_cookies(request),
         max_age=8 * 60 * 60,
         path="/",
@@ -5420,8 +5441,11 @@ def login(
         response.set_cookie(
             "wp_remember", sessions[session_id].remember_token,
             max_age=_persistent_store().lifetime_seconds, path="/", httponly=True,
-            samesite="strict", secure=_secure_cookies(request),
+            samesite="lax", secure=_secure_cookies(request),
         )
+    elif request.cookies.get("wp_remember"):
+        # Do not restore a previous account after this sign-in expires.
+        response.delete_cookie("wp_remember", path="/", httponly=True, samesite="lax", secure=_secure_cookies(request))
     response.delete_cookie("wp_login_csrf", path="/", httponly=True, samesite="strict", secure=_secure_cookies(request))
     return response
 
@@ -9669,8 +9693,8 @@ def logout(request: Request, csrf_token: str = Form(...)):
         except Exception as error:
             log_error("remembered_session_revoke_failed", error)
     response = RedirectResponse("/", status_code=303)
-    response.delete_cookie("wp_session", path="/", httponly=True, samesite="strict", secure=_secure_cookies(request))
-    response.delete_cookie("wp_remember", path="/", httponly=True, samesite="strict", secure=_secure_cookies(request))
+    response.delete_cookie("wp_session", path="/", httponly=True, samesite="lax", secure=_secure_cookies(request))
+    response.delete_cookie("wp_remember", path="/", httponly=True, samesite="lax", secure=_secure_cookies(request))
     response.headers["Clear-Site-Data"] = '"cache"'
     return response
 

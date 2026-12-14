@@ -14,16 +14,17 @@ def test_navigation_groups_decision_tools_by_user_job():
     assert "Multi-week" in lineup and "Decision" in lineup and "Safeguards" in lineup
     assert ">Market</strong>" in players and ">Watchlist</strong>" in players
     assert "Watch &amp; compare" not in players
-    assert 'action="/moves" role="search"' in header
-    assert 'placeholder="Search any player' in header
-    assert 'list="global-player-options"' in header
+    assert "header-player-search" not in header
+    assert "global-player-search" not in header
+    assert 'class="header-league-picker"' in header
+    assert 'class="site-options"' in header
 
 
-def test_global_search_loads_bounded_server_suggestions():
-    script = (ROOT / "static/interface.js").read_text(encoding="utf-8")
-    assert "/api/player-search?" in script
-    assert "window.setTimeout(loadPlayerSuggestions, 160)" in script
-    assert "payload.suggestions" in script
+def test_player_filters_remain_in_their_own_views():
+    for page, field in (("moves", "player-filter"), ("rosters", "roster-player-search"),
+                        ("tools", "watch-player-search")):
+        markup = (ROOT / f"templates/{page}.html").read_text(encoding="utf-8")
+        assert f'id="{field}"' in markup
 
 
 def test_player_card_renders_identity_before_heavy_performance_details():

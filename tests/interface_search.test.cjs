@@ -3,47 +3,32 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const source = fs.readFileSync(require.resolve('../src/weekly_projections/web/static/interface.js'), 'utf8');
-const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function setup() {
-  const listeners = {}, timers = new Map(), calls = [];
-  let timerId = 0;
-  const options = {items: [], replaceChildren(){this.items=[];}, append(option){this.items.push(option);}};
-  const status = {textContent:''};
-  const input = {value:'', closest:()=>({querySelector:()=>({value:'league'})}), addEventListener:(event, callback)=>{listeners[event]=callback;}};
+function header() {
+  let change, destination, submitted = 0;
+  const select = {add(){}, addEventListener(event, fn){if (event === 'change') change = fn;}};
+  const button = {};
+  const picker = {querySelector: key => key === 'select' ? select : button,
+    reset(){select.value = '12345';}, requestSubmit(){submitted++;}};
   const document = {
-    querySelector:selector=>({'#global-player-search':input,'[data-player-search-options]':options,'#global-player-search-status':status}[selector] || null),
-    querySelectorAll:()=>[], addEventListener:()=>{}, createElement:()=>({}),
+    querySelector: key => ({'.header-league-picker':picker, '.all-leagues-link':{href:'/command-center?league=12345'}}[key] || null),
+    querySelectorAll: () => [], addEventListener(){}
   };
-  const window = {setTimeout:(callback,delay)=>{timers.set(++timerId,{callback,delay});return timerId;},clearTimeout:id=>timers.delete(id)};
-  const fetch = (url,config) => new Promise((resolve,reject)=>calls.push({url,config,resolve:payload=>resolve({ok:true,json:async()=>payload}),reject}));
-  vm.runInNewContext(source, {document,window,fetch,AbortController,URLSearchParams});
-  return {input,options,status,calls,listeners,timers,
-    type(value){input.value=value;listeners.input();},
-    debounce(){for(const [id,timer] of timers)if(timer.delay===160){timers.delete(id);timer.callback();}},
-  };
+  const window = {location:{assign(url){destination = url;}}};
+  vm.runInNewContext(source, {document, window, Option:class {}});
+  return {button, select, choose(value){select.value = value; change();return {destination, submitted};}};
 }
 
-test('autocomplete ignores stale responses, aborts old requests, and reuses the current suggestions',async()=>{
-  const h=setup();h.type('al');h.debounce();assert.equal(h.calls.length,1);
-  h.type('alle');assert.equal(h.calls[0].config.signal.aborted,true);h.debounce();
-  h.calls[1].resolve({suggestions:[{name:'Allen, Josh',position:'QB',team:'BUF'}]});await tick();
-  h.calls[0].resolve({suggestions:[{name:'Old result'}]});await tick();
-  assert.deepEqual(h.options.items.map(x=>x.value),['Allen, Josh']);
-  assert.equal(h.status.textContent,'1 player suggestions available.');
-  h.listeners.focus();assert.equal(h.calls.length,2);
-  h.type('a');h.debounce();assert.equal(h.calls.length,2);assert.equal(h.options.items.length,0);
-  assert.equal(h.timers.size,0);
+test('compact header changes league without a search form or extra tap', () => {
+  const h = header();
+  assert.equal(h.button.hidden, true);
+  assert.equal(h.choose('22222').submitted, 1);
 });
 
-test('autocomplete bounds its request time and keeps ordinary search available on failure',async()=>{
-  const h=setup();h.type('gib');h.debounce();
-  const timeout=[...h.timers.values()].find(timer=>timer.delay===8000);assert.ok(timeout);
-  timeout.callback();assert.equal(h.calls[0].config.signal.aborted,true);
-  h.calls[0].reject(Object.assign(new Error('aborted'),{name:'AbortError'}));await tick();
-  assert.match(h.status.textContent,/Use Search/);assert.equal(h.options.items.length,0);
-  h.listeners.focus();assert.equal(h.calls.length,2);
-  h.calls[1].resolve({suggestions:[]});await tick();assert.match(h.status.textContent,/No suggestions/);
+test('all leagues shortcut opens the command center without submitting a league id', () => {
+  const h = header();
+  assert.deepEqual(h.choose('__all__'), {destination:'/command-center?league=12345', submitted:0});
+  assert.equal(h.select.value, '12345');
 });
 
 test('roster shortcuts open the chosen manager even when the fragment has not changed',()=>{

@@ -32,61 +32,6 @@
     if (event.target.matches('input[name="login_method"]')) updateLoginMethod();
   });
   updateLoginMethod();
-  const globalPlayerSearch = document.querySelector('#global-player-search');
-  const globalPlayerOptions = document.querySelector('[data-player-search-options]');
-  const globalPlayerForm = globalPlayerSearch?.closest('form');
-  const playerSearchStatus = document.querySelector('#global-player-search-status');
-  let playerSearchTimer = 0;
-  let playerSearchController = null;
-  let playerSearchGeneration = 0, playerSearchLoadedQuery = '', playerSearchPendingQuery = '';
-  const loadPlayerSuggestions = () => {
-    const query = globalPlayerSearch?.value.trim() || '';
-    if (!globalPlayerOptions || query.length < 2) {
-      globalPlayerOptions?.replaceChildren();
-      return;
-    }
-    if (query === playerSearchLoadedQuery || query === playerSearchPendingQuery) return;
-    playerSearchController?.abort();
-    playerSearchController = new AbortController();
-    const controller = playerSearchController, generation = ++playerSearchGeneration;
-    playerSearchPendingQuery = query;
-    const timeout = window.setTimeout(() => controller.abort(), 8000);
-    const league = globalPlayerForm?.querySelector('input[name="league"]')?.value || '';
-    fetch(`/api/player-search?${new URLSearchParams({league, q:query})}`, {
-      credentials:'same-origin', signal:controller.signal,
-    }).then(response => {
-      if (!response.ok) throw new Error();
-      return response.json();
-    }).then(payload => {
-      if (generation !== playerSearchGeneration || query !== globalPlayerSearch.value.trim()) return;
-      globalPlayerOptions.replaceChildren();
-      (payload.suggestions || []).forEach(player => {
-        const option = document.createElement('option');
-        option.value = player.name;
-        option.label = `${player.position || '—'} · ${player.team || 'FA'}`;
-        globalPlayerOptions.append(option);
-      });
-      playerSearchLoadedQuery = query;
-      if (playerSearchStatus) playerSearchStatus.textContent = payload.suggestions?.length ? `${payload.suggestions.length} player suggestions available.` : 'No suggestions. You can still search all matching players.';
-    }).catch(error => {
-      if (generation !== playerSearchGeneration || query !== globalPlayerSearch.value.trim()) return;
-      globalPlayerOptions.replaceChildren();
-      if (playerSearchStatus) playerSearchStatus.textContent = 'Suggestions unavailable. Use Search to find matching players.';
-    }).finally(() => {
-      window.clearTimeout(timeout);
-      if (generation === playerSearchGeneration) playerSearchPendingQuery = '';
-    });
-  };
-  globalPlayerSearch?.addEventListener('input', () => {
-    window.clearTimeout(playerSearchTimer);
-    ++playerSearchGeneration;
-    playerSearchController?.abort();
-    playerSearchPendingQuery = ''; playerSearchLoadedQuery = '';
-    globalPlayerOptions?.replaceChildren();
-    if (playerSearchStatus) playerSearchStatus.textContent = '';
-    playerSearchTimer = window.setTimeout(loadPlayerSuggestions, 160);
-  });
-  globalPlayerSearch?.addEventListener('focus', loadPlayerSuggestions);
   const rosterJumps = [...document.querySelectorAll('.manager-jump-list a[href^="#roster-"]')];
   const openRosterTarget = (hash, focus = false) => {
     if (!hash?.startsWith('#roster-')) return;

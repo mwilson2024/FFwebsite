@@ -455,16 +455,133 @@ def test_stay_signed_in_restores_fresh_app_session_without_password(monkeypatch,
     old_session = client.cookies.get("wp_session")
     remember = client.cookies.get("wp_remember")
     assert old_session and remember
+    auth_cookies = [value for value in first.headers.get_list("set-cookie")
+                    if value.startswith(("wp_session=", "wp_remember="))]
+    assert len(auth_cookies) == 2
+    assert all("samesite=lax" in value.lower() and "HttpOnly" in value for value in auth_cookies)
     assert b"never-store-this" not in (tmp_path / "sessions.sqlite3").read_bytes()
 
     web.sessions.clear()
     restored = client.get("/dashboard", follow_redirects=False)
     assert restored.status_code == 303
     assert client.cookies.get("wp_session") != old_session
+    assert "samesite=lax" in restored.headers["set-cookie"].lower()
     active = web.sessions[client.cookies.get("wp_session")]
     assert active.mfl_cookie == "mfl-cookie-material"
     assert active.csrf_token
     assert not active.pending_moves and not active.pending_lineups and not active.trades
+
+
+@pytest.mark.parametrize("path", [
+    "/command-center?league=12345", "/planner?league=12345", "/watchlist?league=12345",
+    "/schedule", "/lineup", "/scores?league=12345&week=oops", "/trades/review/old",
+    "/lineup?league=12345", "/league?league=12345", "/guide?league=12345",
+])
+def test_signed_out_bookmarks_show_login_even_if_parameters_are_missing(path):
+    client = TestClient(web.app)
+    page = client.get(path, headers={"sec-fetch-mode": "navigate"})
+    assert page.status_code == 200 and "data-mfl-login" in page.text
+    assert [r.status_code for r in page.history] == [303]
+    assert page.history[0].headers["location"] == "/"
+    assert client.cookies.get("wp_login_csrf")
+
+
+def test_api_and_authenticated_validation_errors_still_reach_the_caller(monkeypatch):
+    client = TestClient(web.app)
+    api = client.get("/api/player-search?league=12345&q=ab", headers={"sec-fetch-mode": "navigate"})
+    assert api.status_code == 401 and "detail" in api.json()
+    assert client.get("/hub/block?league=12345").status_code == 401
+    monkeypatch.setattr(web, "sessions", {
+        "active": web.BrowserSession("cookie", 2026, [MFLLeague("12345", "0001", "One")], "csrf"),
+    })
+    client.cookies.set("wp_session", "active")
+    assert client.get("/schedule").status_code == 422
+
+
+def test_saved_login_survives_temporary_storage_failure_and_ignores_static_requests(monkeypatch, tmp_path):
+    store = _store(monkeypatch, tmp_path)
+    token = store.create(mfl_cookie="cookie", year=2026,
+                         leagues=[{"id": "12345", "franchise_id": "0001", "name": "One"}])
+    monkeypatch.setattr(web, "remembered_sessions", store)
+    monkeypatch.setattr(web, "sessions", {})
+    client = TestClient(web.app, base_url="https://testserver")
+    client.cookies.set("wp_remember", token, domain="testserver.local")
+    calls = []
+
+    def unavailable(value):
+        calls.append(1)
+        raise TimeoutError("temporary storage outage")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "restore", unavailable)
+        for path in ("/health", "/static/interface.css", "/service-worker.js"):
+            assert client.get(path).status_code == 200
+        assert not calls
+        page = client.get("/")
+        assert "check your saved sign-in" in page.text
+        assert client.cookies.get("wp_remember") == token and not web.sessions
+        assert calls == [1]
+
+    restored = client.get("/dashboard?source=pwa-score", follow_redirects=False)
+    assert restored.headers["location"] == "/scores?league=12345"
+    assert "Secure" in restored.headers["set-cookie"]
+    assert web.sessions[client.cookies.get("wp_session")].remember_token == token
+
+
+def test_invalid_saved_login_is_cleared_once(monkeypatch, tmp_path):
+    monkeypatch.setattr(web, "remembered_sessions", _store(monkeypatch, tmp_path))
+    client = TestClient(web.app)
+    client.cookies.set("wp_remember", "expired", domain="testserver.local")
+    page = client.get("/")
+    assert "data-mfl-login" in page.text and not client.cookies.get("wp_remember")
+    assert sum(h.startswith("wp_remember=") for h in page.headers.get_list("set-cookie")) == 1
+
+
+@pytest.mark.parametrize("remember", ["", "1"])
+def test_new_sign_in_wins_over_old_device_cookie(monkeypatch, tmp_path, remember):
+    store = _store(monkeypatch, tmp_path)
+    monkeypatch.setattr(web, "remembered_sessions", store)
+    monkeypatch.setattr(web, "MFLClient", LoginClient)
+    monkeypatch.setattr(web, "sessions", {})
+    web.login_attempts.clear()
+    client = TestClient(web.app)
+    client.get("/")
+    old_token = store.create(mfl_cookie="old-cookie", year=2026,
+                             leagues=[{"id": "22222", "franchise_id": "0001", "name": "Old"}])
+    client.cookies.set("wp_remember", old_token, domain="testserver.local")
+    result = client.post("/login", data={
+        "username": "owner", "password": "example", "remember_me": remember,
+        "login_csrf": client.cookies.get("wp_login_csrf"),
+    }, follow_redirects=False)
+    assert result.status_code == 303
+    assert len(web.sessions) == 1
+    assert web.sessions[client.cookies.get("wp_session")].mfl_cookie == "mfl-cookie-material"
+    assert bool(client.cookies.get("wp_remember")) == bool(remember)
+    assert client.cookies.get("wp_remember") != old_token
+
+
+def test_saved_login_creation_failure_is_visible_and_keeps_active_login(monkeypatch, tmp_path):
+    store = _store(monkeypatch, tmp_path)
+
+    def unavailable(**kwargs):
+        raise TimeoutError("temporary storage outage")
+
+    monkeypatch.setattr(store, "create", unavailable)
+    monkeypatch.setattr(web, "remembered_sessions", store)
+    monkeypatch.setattr(web, "MFLClient", LoginClient)
+    monkeypatch.setattr(web, "sessions", {})
+    web.login_attempts.clear()
+    client = TestClient(web.app)
+    client.get("/")
+    result = client.post("/login", data={
+        "username": "owner", "password": "example", "remember_me": "1",
+        "login_csrf": client.cookies.get("wp_login_csrf"),
+    }, follow_redirects=False)
+    assert result.status_code == 303 and client.cookies.get("wp_session")
+    assert not client.cookies.get("wp_remember")
+    guide = client.get("/guide?league=12345")
+    assert "save your sign-in on this device" in guide.text
+    assert "temporary storage outage" not in guide.text
 
 
 def test_logout_revokes_remembered_session(monkeypatch, tmp_path):
