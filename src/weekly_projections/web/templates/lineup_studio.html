@@ -12,7 +12,7 @@
   {% include '_theme_assets.html' %}
   <link rel="stylesheet" href="/static/lineup-studio.css?v=20261208-slot-picker2">
   <script src="/static/lineup-studio-state.js?v=20261208-slot-picker2" defer></script>
-  <script src="/static/lineup-studio.js?v=20261208-slot-picker2" defer></script>
+  <script src="/static/lineup-studio.js?v=20261210-resume-draft" defer></script>
 </head>
 <body class="lineup-studio-page">
   {% set active_tool = 'lineup' %}{% set inline_assistant = true %}{% include '_league_header.html' %}
@@ -23,17 +23,21 @@
       <div><p class="studio-eyebrow">YOUR TEAM. YOUR CALL.</p><h1>Build your starting lineup.</h1><p>Compare your roster. Choose your starters. Review every change.</p></div>
       <div class="studio-heading-actions">
         <form method="get" action="/lineup" class="studio-week"><input type="hidden" name="league" value="{{ league.id }}"><input type="hidden" name="view" value="studio"><label for="studio-week">Scoring week</label><div><select name="week" id="studio-week">{% for number in range(1,19) %}<option value="{{ number }}" {% if number == week %}selected{% endif %}>Week {{ number }}</option>{% endfor %}</select><button type="submit">View</button></div></form>
-        <form method="post" action="/lineup/sync" class="lineup-sync-form"><input type="hidden" name="csrf_token" value="{{ session.csrf_token }}"><input type="hidden" name="league" value="{{ league.id }}"><input type="hidden" name="week" value="{{ week or 1 }}"><button type="submit">Sync Week {{ week or 1 }} with MFL</button><small>Only this league and week</small></form>
+        <form method="post" action="/lineup/sync" class="lineup-sync-form">{% if editing_review %}<input type="hidden" name="draft" value="{{ editing_review }}">{% endif %}<input type="hidden" name="csrf_token" value="{{ session.csrf_token }}"><input type="hidden" name="league" value="{{ league.id }}"><input type="hidden" name="week" value="{{ week or 1 }}"><button type="submit">Sync Week {{ week or 1 }} with MFL</button><small>Only this league and week</small></form>
       </div>
     </header>
     {% if error %}<div class="error" role="alert">{{ error }}{% include '_error_reference.html' %}</div>{% endif %}
     {% if lineup_synced %}<div class="success" role="status">Week {{ week }} was refreshed directly from MFL.</div>{% endif %}
     {% if emergency_message %}<div class="success" role="status">Emergency lineup protection is now {{ 'on' if emergency_message == 'enabled' else 'off' }} for this league.</div>{% endif %}
     {% include '_lineup_protection_prompt.html' %}
+    {% if draft_notice %}<p id="studio-draft-notice" class="connection-notice" role="status">{{ draft_notice }}</p>{% endif %}
     {% if recommendation and settings %}
+    {% if lineup_verification %}<p class="studio-data-note">Roster for Week {{ week }}. {% with verification=lineup_verification %}{% include '_feed_verification.html' %}{% endwith %}</p>{% endif %}
     {% if not recommendation.used_league_rules %}<p class="warning">MFL lineup rules are incomplete. Best-lineup suggestions are unavailable; MFL will validate your reviewed selection.</p>{% endif %}
-    <form id="studio-form" method="post" action="/lineup/preview" data-slot-specs='{{ slot_specs|tojson }}' data-lineup-rules='{{ lineup_constraints|tojson }}' data-saved-visible="{{ 'true' if lineup_visible else 'false' }}" data-mobile-view="starters">
+    <form id="studio-form" method="post" action="/lineup/preview" data-slot-specs='{{ slot_specs|tojson }}' data-lineup-rules='{{ lineup_constraints|tojson }}' data-saved-visible="{{ 'true' if lineup_visible else 'false' }}" data-mobile-view="starters"{% if editing_review %} data-draft-starters='{{ draft_starters|tojson }}'{% endif %}>
       <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}"><input type="hidden" name="league_id" value="{{ league.id }}"><input type="hidden" name="week" value="{{ week }}">
+      <input type="hidden" name="editor_view" value="studio">
+      {% if editing_review %}<input type="hidden" name="editing_review" value="{{ editing_review }}">{% endif %}
       <section class="studio-summary" aria-label="Lineup draft summary">
         <div><span>Projected total</span><strong id="studio-projection">{{ '%.1f'|format(recommendation.current_projection) }}<small> pts</small></strong></div>
         <div><span>Starters</span><strong><b id="studio-count">{{ recommendation.current_starters|length }}</b><small> / {{ settings.starter_count }}</small></strong></div>

@@ -6,6 +6,7 @@ import time
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
+from bs4 import BeautifulSoup
 import pytest
 
 from weekly_projections.lineup import LineupPlayerRecommendation, LineupRecommendation
@@ -439,6 +440,21 @@ def test_move_page_shows_full_board_projections_and_locks(monkeypatch) -> None:
     drop_control = response.text.split('data-drop-player="r1"', 1)[1].split(">", 1)[0]
     assert "disabled" in drop_control
     assert payload["roster_locked"] == ["r1"]
+    current = web_app.sessions[session_id]
+    current.pending_moves["saved"] = AddDropPreview(
+        "blind-bid", board[0].player, roster[0], league.id, league.franchise_id,
+        bid=0, round=3, replace_existing=True, week=1,
+    )
+    review = BeautifulSoup(client.get("/preview/saved").text, "html.parser")
+    edit = review.select_one('a[href*="draft=saved"]')
+    restored = BeautifulSoup(client.get(edit["href"]).text, "html.parser")
+    assert restored.select_one('[name="editing_review"]')["value"] == "saved"
+    assert restored.select_one('[name="add_id"][checked]')["value"] == "a1"
+    assert restored.select_one('[name="drop_id"] option[selected][disabled]')["value"] == "r1"
+    assert restored.select_one('[name="mode"] option[selected]')["value"] == "blind-bid"
+    assert restored.select_one('[name="bid"]')["value"] == "0"
+    assert restored.select_one('[name="round_number"]')["value"] == "3"
+    assert restored.select_one('[name="replace_existing"][checked]')
     assert "Other Team Star" in response.text
     assert "Division Rival" in response.text
     assert 'id="nfl-team-filter"' in response.text
@@ -491,6 +507,8 @@ def test_player_market_loads_authoritative_pending_claims_at_the_top(monkeypatch
     pending = client.get("/api/player-market/pending-claims?league=11111")
     assert pending.status_code == 200
     assert pending.json()["count"] == 1
+    assert pending.json()["verification"]["state"] == "checked"
+    assert pending.json()["verification"]["checked_at"] is not None
     fragment = pending.json()["html"]
     assert "Claim Target" in fragment and "Drop Candidate" in fragment
     assert "✓</span> Verified on MFL" in fragment
@@ -499,6 +517,31 @@ def test_player_market_loads_authoritative_pending_claims_at_the_top(monkeypatch
     cached = client.get("/api/player-market/pending-claims?league=11111")
     assert cached.status_code == 200
     assert cached.json()["count"] == 1
+    assert cached.json()["verification"]["state"] == "cached"
+    assert "Cached MFL results" in cached.json()["html"]
+    assert "Verified on MFL" not in cached.json()["html"]
+    assert calls["pending"] == 1
+
+    # An expired positive snapshot remains visible without stale withdrawal controls.
+    key = "2026:11111:report:pending-waivers"
+    now = time.monotonic()
+    _, saved_claims = current.read_cache[key]
+    current.read_cache[key] = (now - 10, saved_claims)
+    current.cache_observed_at[key] = now - 70
+    current.provider_cooldowns[league.id] = now + 60
+    stale = client.get("/api/player-market/pending-claims?league=11111").json()
+    assert stale["count"] is None and stale["verification"]["stale"]
+    assert stale["verification"]["retry_after"] > 0
+    assert "Claim Target" in stale["html"] and "Review withdrawal" not in stale["html"]
+
+    # An empty stale copy, or no usable copy, cannot be represented as an empty queue.
+    current.read_cache[key] = (now - 10, ())
+    stale_empty = client.get("/api/player-market/pending-claims?league=11111").json()
+    assert stale_empty["count"] is None and "no unprocessed" not in stale_empty["html"].lower()
+    del current.read_cache[key]
+    unavailable = client.get("/api/player-market/pending-claims?league=11111")
+    assert unavailable.status_code == 503 and unavailable.json()["count"] is None
+    assert "Couldn’t verify on MFL" in unavailable.json()["html"]
     assert calls["pending"] == 1
 
 
@@ -757,6 +800,7 @@ def test_rosters_tab_shows_every_member_and_groups_roster_tools(monkeypatch) -> 
 
     assert response.status_code == 200
     assert "League rosters" in response.text
+    assert "Checked with MFL" in response.text and "Last checked" in response.text
     assert "My Franchise" in response.text and "Division Rival" in response.text
     assert "Rival Quarterback" in response.text and "Lions Defense" in response.text
     assert 'id="roster-player-search"' not in response.text
@@ -768,6 +812,7 @@ def test_rosters_tab_shows_every_member_and_groups_roster_tools(monkeypatch) -> 
     assert client.get("/rosters?league=77777").status_code == 200
     assert reads == {"details": 1, "rosters": 1, "players": 1}
     players = client.get("/rosters?league=77777&view=players")
+    assert "Cached data" in players.text
     assert 'id="roster-player-search"' in players.text
     assert 'data-roster-player' in players.text
     assert 'aria-current="page"><strong>Players</strong>' in players.text
@@ -821,6 +866,47 @@ def test_pending_transactions_resolve_players_and_show_available_actions(monkeyp
     assert "Review accept" in response.text and "Review reject" in response.text
     assert "Outgoing offer to Trade Partner" in response.text and "Withdraw offer" in response.text
     assert not current.pending_moves
+
+
+def test_pending_queue_recheck_leaves_the_other_feed_cached(monkeypatch) -> None:
+    league = MFLLeague("77779", "0001", "Waiver League")
+    session = web_app.BrowserSession("pending-cookie", 2026, [league], "csrf")
+    session.player_catalog = {"101": MFLPlayer("101", "Target Runner", "RB", "DET")}
+    monkeypatch.setattr(web_app, "sessions", {"partial-queues-test": session})
+    calls = {"waivers": 0, "trades": 0}
+
+    class PendingClient:
+        def pending_waivers(self):
+            calls["waivers"] += 1
+            if calls["waivers"] == 1:
+                raise MFLApiError("synthetic timeout")
+            return (MFLPendingWaiver("claim-1", ("101",), ()),)
+
+        def pending_trades(self):
+            calls["trades"] += 1
+            return ()
+
+    monkeypatch.setattr(web_app, "_client", lambda *args: PendingClient())
+    client = TestClient(web_app.app)
+    client.cookies.set("wp_session", "partial-queues-test")
+    url = "/transactions?league=77779&view=pending"
+    partial = BeautifulSoup(client.get(url).text, "html.parser")
+    assert [node.get_text() for node in partial.select(".pending-summary strong")] == ["—", "0"]
+    assert partial.select_one("#queue-waivers [data-verification]")["data-verification"] == "unavailable"
+    assert not partial.select_one("#queue-waivers .empty-state")
+    assert partial.select_one("#queue-trades time")["datetime"]
+    assert "No pending trade offers" in partial.select_one("#queue-trades").get_text()
+
+    # Make the sibling expired to prove the targeted retry does not pull it again.
+    session.read_cache["2026:77779:report:pending-trades"] = (time.monotonic() - 1, ())
+    retry = partial.select_one("#queue-waivers a[href*='check=waivers']")
+    verified = BeautifulSoup(client.get(retry["href"]).text, "html.parser")
+    assert verified.select_one("#queue-waivers [data-verification]")["data-verification"] == "checked"
+    assert "Target Runner" in verified.select_one("#queue-waivers").get_text()
+    assert verified.select_one("#queue-trades [data-verification]")["data-verification"] == "cached"
+    assert not verified.select_one("#queue-trades .empty-state")
+    assert [node.get_text() for node in verified.select(".pending-summary strong")] == ["1", "—"]
+    assert calls == {"waivers": 2, "trades": 1}
 
 
 def test_pending_waiver_and_trade_actions_require_review_and_revalidation(monkeypatch) -> None:
@@ -1088,12 +1174,20 @@ def test_operations_schedule_rules_status_and_guide_pages_render(monkeypatch) ->
     transactions = client.get("/transactions?league=88882")
     assert transactions.status_code == 200
     assert "My activity" in transactions.text and "Player A" in transactions.text
+    assert web_app._verification_time(1_700_000_000) in transactions.text
     schedule = client.get("/schedule?league=88882")
     assert schedule.status_code == 200 and "101.50" in schedule.text and "Opponent" in schedule.text
     rules = client.get("/rules?league=88882")
     assert rules.status_code == 200 and "RB|WR" in rules.text and "*.1" in rules.text
+    key = "2026:88882:report:live-scoring:2"
+    current.read_cache[key] = (time.monotonic() - 1, None)
+    current.cache_observed_at[key] = time.monotonic() - 120
     data_status = client.get("/data-status?league=88882")
     assert data_status.status_code == 200
+    status = BeautifulSoup(data_status.text, "html.parser").select_one('[aria-labelledby="feed-status-title"]')
+    assert "Older cached data" in status.get_text() and "Week 2 scores" in status.get_text()
+    assert "No check recorded" in status.get_text()
+    assert status.select_one('a[href*="check=waivers"]') and status.select_one('a[href*="check=trades"]')
     assert "Supabase connected" in data_status.text
     assert "fantasy_hq · migration 2" in data_status.text
     assert "Connection details, passwords, tokens" in data_status.text
@@ -2069,12 +2163,13 @@ def test_persistent_report_cache_reads_database_before_mfl(monkeypatch) -> None:
     monkeypatch.setenv("WP_DATABASE_URL", "postgresql://configured")
     monkeypatch.setattr(web_app, "_persistent_store", lambda: SnapshotStore())
 
+    report = {}
     result = web_app._cached_session_read(
         current, "11111", "standings",
         lambda: pytest.fail("A fresh database snapshot should avoid an MFL read"),
-        ttl=3600, stale_ttl=86400,
+        ttl=3600, stale_ttl=86400, verification=report,
     )
-
+    assert report["state"] == "cached" and report["checked_at"] <= int(time.time()) - 10
     assert result == [{"id": "0001", "h2hw": "3"}]
 
 
@@ -2349,6 +2444,20 @@ def test_lineup_page_shows_start_sit_recommendations(monkeypatch) -> None:
 
     from dataclasses import replace
     from bs4 import BeautifulSoup
+    session = web_app.sessions[session_id]
+    for view in ("studio", "classic"):
+        session.pending_lineups["edit"] = web_app.LineupPreview(
+            league.id, league.franchise_id, 1, (), (player,), 0, 14.2, view,
+        )
+        review = BeautifulSoup(client.get("/lineup/preview/edit").text, "html.parser")
+        edit = review.select_one('a[href*="draft=edit"]')
+        restored = BeautifulSoup(client.get(edit["href"]).text, "html.parser")
+        assert restored.select_one('[name="editing_review"]')["value"] == "edit"
+        if view == "studio":
+            assert json.loads(restored.select_one("#studio-form")["data-draft-starters"]) == ["p1"]
+        else:
+            assert restored.select_one('[name="starter_ids"][checked]')["value"] == "p1"
+    assert not BeautifulSoup(client.get("/lineup?league=11111&draft=gone").text, "html.parser").select_one('[name="editing_review"]')
     saved_starter = replace(recommendation.players[0], player=MFLPlayer("locked", "Saved Starter", "WR", "DET"), currently_starting=True, locked=True)
     recommendation = replace(recommendation, players=(saved_starter, *recommendation.players), current_starters=frozenset({"locked"}), current_projection=14.2)
     markup = BeautifulSoup(client.get("/lineup?league=11111&week=1").text, "html.parser")
@@ -3115,10 +3224,11 @@ def test_live_scores_page_renders_mfl_matchup(monkeypatch) -> None:
     estimates = [part.rsplit(">", 1)[-1] for part in response.text.split("% estimated win")[:-1]]
     assert estimates and all("." in value and len(value.rsplit(".", 1)[-1]) == 2 for value in estimates)
     assert 'class="matchup-player-row"' in response.text
-    # An explicit choice survives a return without a week query parameter.
-    monkeypatch.setattr(web_app, "_load_live_scoring_week", lambda client, requested_week=None, **kwargs: (requested_week, 2, live, {}, head_to_head))
+    # Explicit historical links stay on that week. A bare Scores link rolls forward.
+    assert "Week 1 Scores" in client.get("/scores?league=11111&week=1&view=matchup").text
+    monkeypatch.setattr(web_app, "_refresh_state_for_week", lambda *args, **kwargs: None)
     returned = client.get("/scores?league=11111&view=matchup")
-    assert "Week 1 Scores" in returned.text
+    assert "Week 2 Scores" in returned.text
 
     web_app.shared_read_cache.clear()
     def fake_kickoffs(mfl_client, *, week):

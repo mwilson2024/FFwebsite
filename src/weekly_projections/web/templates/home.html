@@ -28,7 +28,7 @@
     {% if active_tool != 'standings' %}
     <section class="hub-panel briefing-panel"><div class="hub-panel-heading"><h2>Your weekly briefing</h2><a href="/insights?league={{ league.id }}">Full intelligence center →</a></div><div data-hub-url="/hub/briefing?league={{ league.id }}" data-hub-priority aria-live="polite"><p>Checking lineup risks and next actions…</p></div></section>
     <div class="hub-grid">
-      <section class="hub-panel hub-matchup"><div class="hub-panel-heading"><h2>Game day &amp; saved lineup</h2><a href="/scores?league={{ league.id }}">Live scores →</a></div><div data-hub-url="/hub/matchup?league={{ league.id }}{% if matchup_view %}&amp;view={{ matchup_view }}{% endif %}" data-hub-priority aria-live="polite"><p>Loading your MFL matchup…</p></div></section>
+      <section class="hub-panel hub-matchup"><div class="hub-panel-heading"><h2>Game day &amp; saved lineup</h2></div><div data-hub-url="/hub/matchup?league={{ league.id }}{% if matchup_view %}&amp;view={{ matchup_view }}{% endif %}" data-hub-priority aria-live="polite"><p>Loading your MFL matchup…</p></div></section>
       <section class="hub-panel"><div class="hub-panel-heading"><h2>Players to watch</h2><a href="/moves?league={{ league.id }}">All players →</a></div><div data-hub-url="/hub/pickups?league={{ league.id }}" aria-live="polite"><p>Checking available players…</p></div></section>
     </div>
     {% endif %}

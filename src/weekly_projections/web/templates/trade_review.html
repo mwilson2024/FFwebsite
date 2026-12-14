@@ -26,7 +26,11 @@
     <form method="post" action="/trades/send/{{ pending_id }}" class="trade-confirm"><input type="hidden" name="csrf_token" value="{{ session.csrf_token }}"><button type="submit">Confirm &amp; send offer to MFL</button></form>
     {% endif %}
     {% endif %}
-    <a class="secondary-action" href="/trades?league={{ league.id }}{% if draft %}&target={{ draft.target }}{% endif %}">Back to trade builder</a>
+    {% if (draft and draft.status == 'draft') or editing_review %}
+    <a class="secondary-action" href="/trades?league={{ league.id }}&amp;draft={{ (pending_id if draft else editing_review)|urlencode }}#trade-builder">Edit draft</a>
+    {% else %}
+    <a class="secondary-action" href="/trades?league={{ league.id }}{% if draft %}&amp;target={{ draft.target }}{% endif %}">Back to trade builder</a>
+    {% endif %}
   </main>
 </body>
 </html>

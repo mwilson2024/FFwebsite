@@ -26,23 +26,27 @@
       <button type="submit">Load rosters</button>
     </form>
     {% if error %}<div class="error" role="alert">{{ error }}{% include '_error_reference.html' %}</div>{% endif %}
+    {% if draft_notice %}<p class="connection-notice" role="status">{{ draft_notice }}</p>{% endif %}
     {% if not error %}
     <form method="post" action="/trades/preview" id="trade-builder">
       <input type="hidden" name="league" value="{{ league.id }}"><input type="hidden" name="target" value="{{ target }}"><input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+      {% if editing_review %}<input type="hidden" name="editing_review" value="{{ editing_review }}">{% endif %}
       <div class="trade-submit-row"><p id="trade-selection-status" role="status">Choose at least one player or draft pick from each team.</p><button type="submit" id="review-trade" {% if not target %}disabled{% endif %}>Review offer →</button></div>
       <div class="trade-rosters">
         {% for side, players, picks, title, team_name in [('give', own_players, own_picks, 'You send', 'Your team'), ('receive', other_players, other_picks, 'You receive', teams.get(target, 'Choose a trade partner'))] %}
+        {% set selected_players = selected_give if side == 'give' else selected_receive %}
+        {% set selected_picks = selected_give_assets if side == 'give' else selected_receive_assets %}
         <section class="trade-roster" aria-label="{{ title }}">
           <header><div><p class="eyebrow">{{ team_name }}</p><h2>{{ title }}</h2><small class="trade-roster-total">{{ players|length }} players · complete roster</small></div><span class="trade-count" data-count="{{ side }}">0 selected</span></header>
           <div class="trade-player-list" role="region" aria-label="{{ team_name }} players" tabindex="0">
-            {% for player in players %}<div class="trade-player"><label class="trade-check"><input type="checkbox" name="{{ side }}" value="{{ player.id }}" {% if (side == 'give' and player.id in suggested_give) or (side == 'receive' and player.id == suggested_receive) %}checked{% endif %} aria-label="{{ title }} {{ player.name }}"></label>{% include '_player_identity.html' %}{% if side == 'receive' %}<a class="suggest-player-offer" href="/trades?league={{ league.id }}&target={{ target }}&wanted={{ player.id }}#trade-ideas" aria-label="Suggest offers for {{ player.name }}">Suggest offer</a>{% endif %}</div>{% else %}<p class="empty">{{ 'Choose a team above to see its roster.' if side == 'receive' and not target else 'No rostered players available.' }}</p>{% endfor %}
+            {% for player in players %}<div class="trade-player"><label class="trade-check"><input type="checkbox" name="{{ side }}" value="{{ player.id }}" {% if player.id in selected_players %}checked{% endif %} aria-label="{{ title }} {{ player.name }}"></label>{% include '_player_identity.html' %}{% if side == 'receive' %}<a class="suggest-player-offer" href="/trades?league={{ league.id }}&target={{ target }}&wanted={{ player.id }}#trade-ideas" aria-label="Suggest offers for {{ player.name }}">Suggest offer</a>{% endif %}</div>{% else %}<p class="empty">{{ 'Choose a team above to see its roster.' if side == 'receive' and not target else 'No rostered players available.' }}</p>{% endfor %}
           </div>
-          {% if picks %}<div class="trade-pick-list" role="region" aria-label="{{ team_name }} draft picks" tabindex="0"><h3>Draft picks</h3>{% for pick in picks %}<label class="trade-pick"><input type="checkbox" name="{{ side }}_asset" value="{{ pick.code }}"><span><strong>{{ pick.label }}</strong><small>Verified MFL trade asset</small></span></label>{% endfor %}</div>{% endif %}
+          {% if picks %}<div class="trade-pick-list" role="region" aria-label="{{ team_name }} draft picks" tabindex="0"><h3>Draft picks</h3>{% for pick in picks %}<label class="trade-pick"><input type="checkbox" name="{{ side }}_asset" value="{{ pick.code }}"{% if pick.code in selected_picks %} checked{% endif %}><span><strong>{{ pick.label }}</strong><small>Verified MFL trade asset</small></span></label>{% endfor %}</div>{% endif %}
         </section>
         {% endfor %}
       </div>
       <div class="trade-compose">
-        <details class="trade-message-toggle"><summary>Add a message to the other owner</summary><label for="trade-comments">Optional message · 500 characters</label><textarea id="trade-comments" name="comments" maxlength="500" rows="3" placeholder="Add a note about your offer"></textarea></details>
+        <details class="trade-message-toggle"{% if trade_comments %} open{% endif %}><summary>Add a message to the other owner</summary><label for="trade-comments">Optional message · 500 characters</label><textarea id="trade-comments" name="comments" maxlength="500" rows="3" placeholder="Add a note about your offer">{{ trade_comments }}</textarea></details>
         <p class="fine-print">Nothing is sent until you confirm on the next screen. Players and draft picks are revalidated against MFL before submission. MFL applies trade deadlines, roster, salary and approval rules.</p>
       </div>
     </form>

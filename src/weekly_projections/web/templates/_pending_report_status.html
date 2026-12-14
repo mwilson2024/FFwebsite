@@ -1,0 +1,8 @@
+<p class="data-note" data-verification="{{ verification.state }}">
+  {% if verification.state == 'checked' %}<strong>Checked on MFL</strong>
+  {% elif verification.state == 'cached' %}<strong>Cached MFL results</strong>
+  {% else %}<strong>Couldn’t verify on MFL</strong>{% endif %}
+  {% if verification.checked_label %} · Last checked <time datetime="{{ verification.checked_iso }}">{{ verification.checked_label }}</time>{% endif %}
+  {% if verification.stale %}<br>Current results could not be verified. Check again before acting.{% endif %}
+  {% if verification.retry_after %}<br>MFL paused requests. Try again in {{ verification.retry_after }} seconds.{% endif %}
+</p>

@@ -70,6 +70,24 @@ def test_build_review_then_send_exact_offer_once(trade_app):
     assert len(calls) == 1
 
 
+def test_edit_trade_restores_all_assets_and_replaces_only_the_local_review(trade_app):
+    from bs4 import BeautifulSoup
+    client, _, session, _, calls = trade_app
+    url = preview(client, give_asset=['FP_0001_2027_1'], receive_asset=['FP_0002_2027_2']).headers['location']
+    review = BeautifulSoup(client.get(url).text, 'html.parser')
+    editor = BeautifulSoup(client.get(review.select_one('a[href*="draft="]')['href']).text, 'html.parser')
+    assert {field['value'] for field in editor.select('input[checked]')} == {
+        '101', '102', '201', 'FP_0001_2027_1', 'FP_0002_2027_2',
+    }
+    assert editor.select_one('[name="comments"]').get_text() == 'A fair offer'
+    old_id = editor.select_one('[name="editing_review"]')['value']
+    assert preview(client, editing_review=old_id, give=['102']).status_code == 303
+    assert old_id not in session.trades and len(session.trades) == 1
+    assert client.get(url).status_code == 404
+    assert preview(client, editing_review=old_id).status_code == 409
+    assert not calls
+
+
 def test_trade_builder_reviews_and_sends_draft_picks(trade_app):
     client, mfl, session, rosters, calls = trade_app
     page = client.get('/trades?league=12345&target=0002')

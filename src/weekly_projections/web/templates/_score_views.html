@@ -1,0 +1,6 @@
+<nav class="score-view-switch" aria-label="Score view">
+  {% for value, label in [('timeline', 'Timeline'), ('matchup', 'Classic matchup'), ('all', 'League scores'), ('multi', 'Multi-league')] %}
+    <a {% if score_view == value %}class="active" aria-current="page"{% endif %}
+       href="/scores?league={{ league.id }}{% if week %}&amp;week={{ week }}{% endif %}&amp;view={{ value }}{% if week and viewed_matchup is not none %}&amp;matchup={{ viewed_matchup }}{% endif %}">{{ label }}</a>
+  {% endfor %}
+</nav>

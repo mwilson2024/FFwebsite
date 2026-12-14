@@ -6,6 +6,7 @@
   const liveCount = document.querySelector('#multi-live-count');
   const empty = document.querySelector('#multi-score-empty');
   const refresh = document.querySelector('#multi-score-refresh');
+  const weekQuery = board.dataset.scoreWeek ? `?week=${encodeURIComponent(board.dataset.scoreWeek)}` : '';
   const followCount = document.querySelector('#multi-follow-count');
   const storageKey = `wp_multi_score_following_${board.dataset.scoreSeason || 'current'}`;
   const loadFollowed = () => {
@@ -123,7 +124,13 @@
       return;
     }
     const live = data.matchups.filter(matchup => matchup.game_state === 'Live').length;
-    state.textContent = `${live} live · Week ${data.week}`;
+    const report = data.verification;
+    const source = report?.stale ? 'Older cached scores' : report?.state === 'cached' ? 'Cached' :
+      report?.state === 'checked' ? 'Checked' : 'Check time unavailable';
+    const checked = report?.checked_at ? new Date(report.checked_at * 1000).toLocaleString([], {
+      month:'short', day:'numeric', hour:'numeric', minute:'2-digit'
+    }) : '';
+    state.textContent = [report?.stale ? '' : `${live} live`, `Week ${data.week}`, source, checked].filter(Boolean).join(' · ');
     data.matchups.forEach(matchup => {
       const card = element('article', `multi-matchup-card state-${String(matchup.game_state).toLowerCase()}`);
       card.dataset.multiMatchup = '';
@@ -156,27 +163,42 @@
     refresh.disabled = true;
     let live = 0;
     let loaded = 0;
+    let incomplete = false;
+    let refreshActive = false;
+    let nextKickoff = Infinity;
     for (const league of leagues) {
       if (document.hidden) break;
       try {
-        const response = await fetch(`/api/multi-scores/${encodeURIComponent(league.dataset.multiLeague)}`, {headers:{'Accept':'application/json'}});
+        const response = await fetch(`/api/multi-scores/${encodeURIComponent(league.dataset.multiLeague)}${weekQuery}`, {
+          headers:{'Accept':'application/json'}, signal:AbortSignal.timeout(30000)
+        });
         const data = await response.json();
         if (!response.ok && !data.error) data.error = 'This league could not refresh.';
         renderLeague(league, data);
-        live += Array.isArray(data.matchups) ? data.matchups.filter(matchup => matchup.game_state === 'Live').length : 0;
+        if (data.error || data.verification?.stale) incomplete = true;
+        else live += data.matchups.filter(matchup => matchup.game_state === 'Live').length;
+        refreshActive ||= Boolean(data.refresh_active);
+        if (data.next_kickoff > Date.now() / 1000) nextKickoff = Math.min(nextKickoff, data.next_kickoff);
       } catch (_) {
+        incomplete = true;
         renderLeague(league, {error:'This league could not refresh.'});
       }
       loaded += 1;
       status.textContent = `Loaded ${loaded} of ${leagues.length}`;
       applyScope();
     }
-    liveCount.textContent = String(live);
-    status.textContent = document.hidden ? 'Refresh paused while this tab is hidden' : `Updated ${new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})}`;
+    liveCount.textContent = incomplete || loaded < leagues.length ? (live ? `${live}+` : '—') : String(live);
+    status.textContent = document.hidden ? 'Refresh paused while this tab is hidden'
+      : incomplete ? 'Some scores could not be verified' : 'Check times by league';
     loading = false;
     refresh.disabled = false;
     applyScope();
-    if (live > 0) timer = window.setTimeout(loadAll, 60000);
+    if (document.hidden) return;
+    if (refreshActive) timer = window.setTimeout(loadAll, 60000);
+    else if (Number.isFinite(nextKickoff)) {
+      const delay = nextKickoff * 1000 - Date.now() + 15000;
+      if (delay < 2147483647) timer = window.setTimeout(loadAll, Math.max(1000, delay));
+    }
   };
 
   document.querySelectorAll('[data-multi-scope]').forEach(button => button.addEventListener('click', () => {
@@ -190,7 +212,8 @@
   }));
   refresh.addEventListener('click', loadAll);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !loading) loadAll();
+    if (document.hidden) clearTimeout(timer);
+    else if (!loading) loadAll();
   });
   loadAll();
 })();

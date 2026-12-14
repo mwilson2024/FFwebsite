@@ -19,11 +19,12 @@
   <main class="workspace roster-workspace" id="main-content">
     <section class="roster-hero">
       <div><p class="eyebrow">{{ session.year }} LEAGUE OWNERSHIP</p><h1>League rosters</h1><p>Official roster ownership from MyFantasyLeague. Open any manager to see every player on the team.</p></div>
-      <div class="roster-summary" aria-label="Roster summary"><span><strong>{{ teams|length }}</strong> teams</span><span><strong>{{ roster_player_count }}</strong> rostered players</span></div>
+      {% if teams %}<div class="roster-summary" aria-label="Roster summary"><span><strong>{{ teams|length }}</strong> teams</span><span><strong>{{ roster_player_count }}</strong> rostered players</span></div>{% endif %}
     </section>
     {% include '_roster_tabs.html' %}
     {% if error %}<div class="error" role="alert">{{ error }}{% include '_error_reference.html' %}</div>{% endif %}
     {% if teams %}
+    {% if roster_verification %}<p class="data-note">{% with verification=roster_verification %}{% include '_feed_verification.html' %}{% endwith %}</p>{% endif %}
     <nav class="roster-view-tabs" aria-label="Roster view">
       <a href="/rosters?league={{ league.id }}" {% if roster_view == 'teams' %}class="active" aria-current="page"{% endif %}><strong>Rosters</strong><span>Browse every manager’s full team</span></a>
       <a href="/rosters?league={{ league.id }}&amp;view=players" {% if roster_view == 'players' %}class="active" aria-current="page"{% endif %}><strong>Players</strong><span>Search every rostered player</span></a>
@@ -58,7 +59,7 @@
             </div>
           </section>
           {% else %}<p class="empty">MFL returned no players for this franchise.</p>{% endfor %}
-          <footer>{% if team.is_own %}<a class="roster-action" href="/lineup?league={{ league.id }}{% if week %}&week={{ week }}{% endif %}">Manage your lineup</a>{% else %}<a class="roster-action" href="/trades?league={{ league.id }}&target={{ team.id }}">Build a trade with {{ team.name }}</a>{% endif %}</footer>
+          <footer>{% if team.is_own %}<a class="roster-action" href="/lineup?league={{ league.id }}">Manage your lineup</a>{% else %}<a class="roster-action" href="/trades?league={{ league.id }}&target={{ team.id }}">Build a trade with {{ team.name }}</a>{% endif %}</footer>
         </div>
       </details>
       {% endfor %}

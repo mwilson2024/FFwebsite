@@ -1,6 +1,24 @@
 (() => {
   const cards = [...document.querySelectorAll('[data-command-league]')];
   const boardData = new Map();
+  const queues = new Map();
+  const usable = report => ['checked', 'cached'].includes(report?.state) && !report.stale;
+  const reportLabel = (name, report) => {
+    const status = report?.stale ? 'older cached data' : report?.state === 'checked' ? 'checked with MFL'
+      : report?.state === 'cached' ? 'cached' : 'couldn’t verify';
+    const time = report?.checked_at ? new Date(report.checked_at * 1000).toLocaleString([], {
+      month:'short', day:'numeric', hour:'numeric', minute:'2-digit'
+    }) : '';
+    return [name, status, time].filter(Boolean).join(' · ');
+  };
+  const pendingCount = row => (usable(row?.reports?.waivers) ? row.waiver_claims : 0)
+    + (usable(row?.reports?.trades) ? row.incoming_trades + row.outgoing_trades : 0);
+  const queueComplete = row => usable(row?.reports?.waivers) && usable(row?.reports?.trades);
+  const metric = (total, complete, loading) => {
+    if (loading) return '…';
+    if (!complete && !total) return '—';
+    return String(total) + (complete ? '' : '+');
+  };
   let coreLoaded = 0;
   let queueLoaded = 0;
   let currentFilter = 'all';
@@ -46,16 +64,27 @@
   };
   const updateSummary = () => {
     const values = [...boardData.values()].filter(item => !item.error);
-    const actionCount = values.reduce((sum, item) => sum + Number(item.alert_count || 0), 0);
-    const liveCount = values.filter(item => item.game_state === 'Live').length;
-    const pending = values.reduce((sum, item) => sum + Number(item.queue?.pending_total || 0), 0);
-    const edge = values.reduce((sum, item) => sum + Math.max(0, Number(item.lineup?.projected_gain || 0)), 0);
-    document.querySelector('#command-action-count').textContent = String(actionCount);
-    document.querySelector('#command-live-count').textContent = String(liveCount);
-    document.querySelector('#command-pending-count').textContent = queueLoaded ? String(pending) : '…';
-    document.querySelector('#command-edge-total').textContent = `${edge.toFixed(2)} pts`;
+    const lineups = values.filter(item => usable(item.reports?.lineup));
+    const scores = values.filter(item => usable(item.reports?.scores));
+    const actionCount = lineups.reduce((sum, item) => sum + Number(item.alert_count || 0), 0);
+    const liveCount = scores.filter(item => item.game_state === 'Live').length;
+    const pending = [...queues.values()].reduce((sum, row) => sum + pendingCount(row), 0);
+    const edge = lineups.reduce((sum, item) => sum + Math.max(0, Number(item.lineup?.projected_gain || 0)), 0);
+    const loading = coreLoaded < cards.length;
+    const actionsComplete = lineups.length === cards.length && lineups.every(item => usable(item.reports.injuries));
+    const pendingComplete = queues.size === cards.length && [...queues.values()].every(queueComplete);
+    const complete = actionsComplete && pendingComplete && scores.length === cards.length;
+    const cached = [...values, ...queues.values()].some(row =>
+      Object.values(row.reports || {}).some(report => report?.state === 'cached'));
+    document.querySelector('#command-action-count').textContent = metric(actionCount, actionsComplete, loading);
+    document.querySelector('#command-live-count').textContent = metric(liveCount, scores.length === cards.length, loading);
+    document.querySelector('#command-pending-count').textContent = metric(pending, pendingComplete, queueLoaded < cards.length);
+    document.querySelector('#command-edge-total').textContent = loading ? '…' : lineups.length === cards.length ? `${edge.toFixed(2)} pts` : '—';
     const progress = document.querySelector('#command-load-progress');
-    if (progress) progress.textContent = coreLoaded < cards.length ? `Loading ${coreLoaded} of ${cards.length}` : queueLoaded < cards.length ? `Checking queues ${queueLoaded} of ${cards.length}` : 'Board is up to date';
+    if (progress) progress.textContent = loading ? `Loading ${coreLoaded} of ${cards.length}`
+      : queueLoaded < cards.length ? `Checking queues ${queueLoaded} of ${cards.length}`
+      : !complete ? 'Some checks are incomplete. + indicates a partial count.'
+      : cached ? 'Includes cached MFL data' : 'MFL checks complete';
   };
   const applyFilter = (filter = currentFilter) => {
     currentFilter = filter;
@@ -65,7 +94,7 @@
         || (filter === 'action' && card.dataset.commandCategory === 'action')
         || (filter === 'live' && card.dataset.live === 'true')
         || (filter === 'ready' && card.dataset.commandCategory === 'ready')
-        || (filter === 'pending' && card.dataset.pending === 'true')
+        || (filter === 'pending' && (card.dataset.pending === 'true' || !queueComplete(queues.get(card.dataset.commandLeague))))
         || (filter === 'upside' && card.dataset.upside === 'true');
       card.hidden = !matches; if (matches) visible += 1;
     });
@@ -91,24 +120,51 @@
     const allButton = document.querySelector('[data-command-filter="all"]');
     selectFilter(selected ? 'all' : button.dataset.commandOverviewFilter, selected ? allButton : button);
   }));
+  const retryButton = (card, queueOnly = false) => {
+    const button = element('button', 'secondary', queueOnly ? 'Retry queue' : 'Retry league');
+    button.type = 'button';
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      button.textContent = 'Checking…';
+      const id = card.dataset.commandLeague;
+      try {
+        const response = await fetch(`/api/command-center/${encodeURIComponent(id)}${queueOnly ? '/queue' : ''}`, {
+          headers:{'Accept':'application/json'}, signal:AbortSignal.timeout(30000)
+        });
+        if (!response.ok) throw new Error();
+        const row = await response.json();
+        if (row.league_id !== id) throw new Error();
+        if (queueOnly) renderQueue(card, row);
+        else render(card, row);
+      } catch (_) {
+        button.disabled = false;
+        button.textContent = 'Check failed · Retry';
+      }
+    });
+    return button;
+  };
   const render = (card, data) => {
     card.classList.remove('loading');
+    const content = card.querySelector('.command-skeleton, .command-load-error, .command-body');
     const state = card.querySelector('.load-state');
     if (data.error) {
       card.classList.add('failed'); card.dataset.commandCategory = 'action'; state.textContent = 'Unavailable';
       card.dataset.live = 'false'; card.dataset.pending = 'false'; card.dataset.upside = 'false';
       const failure = element('div', 'command-load-error'); failure.append(element('strong', '', 'League unavailable'), element('p', '', data.error), link('Open league home', `/home?league=${encodeURIComponent(data.league_id || card.dataset.commandLeague)}`));
-      card.querySelector('.command-skeleton')?.replaceWith(failure); return;
+      failure.append(retryButton(card));
+      content?.replaceWith(failure); return;
     }
+    card.classList.remove('failed');
     boardData.set(data.league_id, data);
     card.style.order = String(-Number(data.priority_rank || 0));
-    card.dataset.commandCategory = Number(data.priority_rank) >= 3 ? 'action' : 'ready';
+    const healthKnown = usable(data.reports?.lineup) && usable(data.reports?.injuries);
+    card.dataset.commandCategory = !healthKnown || Number(data.priority_rank) >= 3 ? 'action' : 'ready';
     card.dataset.live = data.game_state === 'Live' ? 'true' : 'false';
     card.dataset.pending = 'false';
     card.dataset.upside = Number(data.lineup?.projected_gain || 0) > .05 ? 'true' : 'false';
     card.classList.add(`priority-${String(data.priority || 'ready').toLowerCase().replace(/\s+/g, '-')}`);
     state.className = `load-state priority-pill priority-${String(data.priority || 'ready').toLowerCase().replace(/\s+/g, '-')}`;
-    state.textContent = data.priority;
+    state.textContent = !healthKnown && data.priority === 'Ready' ? 'Check lineup' : data.priority;
     const body = document.createElement('div'); body.className = 'command-body';
     const meta = element('div', 'command-meta'); meta.append(element('span', 'game-state', `${data.game_state} · Week ${data.week}`));
     if (data.standing?.rank) meta.append(link(`#${data.standing.rank} of ${data.standing.teams} · ${data.standing.record || 'Record unavailable'} · PF ${data.standing.points_for ?? '—'}`, data.links.standings));
@@ -131,7 +187,10 @@
     chance.append(chanceCopy);
     if (data.win_probability != null) { const track = element('i'); const fill = element('b'); fill.style.width = `${Math.max(0, Math.min(100, Number(data.win_probability)))}%`; track.append(fill); chance.append(track); }
     const gameCounts = element('div', 'command-game-counts'); [['playing', data.playing], ['left', data.left], ['final', data.final]].forEach(([label,value]) => gameCounts.append(element('span', '', `${value} ${label}`)));
-    matchup.append(scoreHead, scoreLine, projection, chance, gameCounts); body.append(matchup);
+    matchup.append(scoreHead, scoreLine, projection, chance);
+    if (data.game_state !== 'Unavailable') matchup.append(gameCounts);
+    matchup.append(element('small', '', reportLabel('Scores', data.reports?.scores)));
+    body.append(matchup);
     const liveBoxscore = renderLiveBoxscore(data); if (liveBoxscore) body.append(liveBoxscore);
 
     const lineup = element('section', 'command-lineup');
@@ -140,41 +199,53 @@
     lineup.append(lineupHead, element('p', data.lineup.open_slots ? 'lineup-danger' : 'lineup-ready', lineupStatus));
     const lineupMetrics = element('div', 'command-mini-metrics');
     lineupMetrics.append(element('span', '', `Current ${formatPoints(data.lineup.current_projection)}`), element('span', '', `Best ${formatPoints(data.lineup.recommended_projection)}`), element('span', '', `${data.lineup.changes} suggested change${data.lineup.changes === 1 ? '' : 's'}`), element('strong', '', data.lineup.projected_gain > .05 ? `+${formatPoints(data.lineup.projected_gain)} edge` : 'Optimized'));
-    lineup.append(lineupMetrics); body.append(lineup);
+    lineup.append(lineupMetrics, element('small', '', reportLabel('Starters', data.reports?.lineup))); body.append(lineup);
 
     const queue = element('section', 'command-queue'); queue.dataset.commandQueue = '';
     const queueHead = element('div', 'command-section-title'); queueHead.append(element('strong', '', 'Transaction queue'), link('Review all', data.links.transactions));
     queue.append(queueHead, element('p', 'queue-loading', 'Checking MFL waivers and trades…'));
-    const local = element('div', 'command-queue-chips'); local.append(link(`${data.local_reviews} local review${data.local_reviews === 1 ? '' : 's'}`, data.links.transactions), link(`${data.watchlist_count} watched`, data.links.watchlist)); queue.append(local); body.append(queue);
+    const local = element('div', 'command-queue-chips');
+    local.append(link(`${data.local_reviews} local review${data.local_reviews === 1 ? '' : 's'}`,
+      `/transactions?league=${encodeURIComponent(data.league_id)}#local-reviews`),
+      link(`${data.watchlist_count} watched`, data.links.watchlist));
+    queue.append(local); body.append(queue);
 
     const alerts = element('section', 'command-alerts');
     const alertHead = element('div', 'command-section-title'); alertHead.append(element('strong', '', 'Action feed'), link('All alerts', data.links.insights)); alerts.append(alertHead);
     if (data.alerts.length) {
       const list = document.createElement('ul');
       data.alerts.slice(0, 4).forEach(alert => { const row = element('li', `tone-${alert.tone}`); const copy = element('div'); copy.append(element('strong', '', alert.title), element('small', '', alert.detail)); row.append(copy, link(alert.label || 'Open', alert.href)); list.append(row); }); alerts.append(list);
-    } else alerts.append(element('p', 'all-clear', 'No urgent lineup or injury alert.'));
+    } else if (healthKnown) alerts.append(element('p', 'all-clear', 'No urgent lineup or injury alert.'));
+    else alerts.append(element('p', 'queue-warning', 'Check lineup and injuries before kickoff.'));
+    alerts.append(element('small', '', reportLabel('Injuries', data.reports?.injuries)));
     if (data.recent_issue) alerts.append(element('p', `command-operation ${data.recent_issue.status}`, `${data.recent_issue.title}: ${data.recent_issue.detail}`));
     body.append(alerts);
 
     const actions = document.createElement('nav'); actions.setAttribute('aria-label', `${data.name} quick actions`);
     [['Matchup','scores'],['Lineup','lineup'],['Waivers','moves'],['Trades','trades'],['League home','home']].forEach(([label,key], index) => actions.append(link(label, data.links[key], index === 0 ? 'primary-action' : ''))); body.append(actions);
-    const footer = element('footer', 'command-card-footer'); footer.append(element('span', '', `Updated ${new Date(data.updated_at * 1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})}`), element('span', '', 'Queue loads next'));
-    body.append(footer);
-    card.querySelector('.command-skeleton').replaceWith(body);
+    content.replaceWith(body);
+    if (queues.has(data.league_id)) renderQueue(card, queues.get(data.league_id));
     applyFilter(); updateSummary();
   };
   const renderQueue = (card, queueData) => {
-    const data = boardData.get(queueData.league_id); if (!data) return;
-    data.queue = queueData; boardData.set(queueData.league_id, data);
-    card.dataset.pending = Number(queueData.pending_total || 0) > 0 ? 'true' : 'false';
+    const id = card.dataset.commandLeague;
+    queues.set(id, queueData);
+    card.dataset.pending = String(pendingCount(queueData) > 0);
+    const data = boardData.get(id); if (!data) return;
     const queue = card.querySelector('[data-command-queue]'); if (!queue) return;
-    queue.querySelector('.queue-loading')?.remove();
+    queue.querySelector('.queue-loading, .command-queue-provider')?.remove();
     const chips = element('div', 'command-queue-chips command-queue-provider');
-    chips.append(link(`${queueData.waiver_claims} waiver claim${queueData.waiver_claims === 1 ? '' : 's'}`, data.links.transactions));
-    chips.append(link(`${queueData.incoming_trades} trade${queueData.incoming_trades === 1 ? '' : 's'} to answer`, data.links.transactions, queueData.incoming_trades ? 'queue-urgent' : ''));
-    chips.append(link(`${queueData.outgoing_trades} sent`, data.links.transactions)); queue.append(chips);
-    if (queueData.errors?.length) queue.append(element('small', 'queue-warning', `Could not refresh: ${queueData.errors.join(' and ')}. Other data is still current.`));
-    card.querySelector('.command-card-footer span:last-child').textContent = 'Queue checked';
+    const {waivers, trades} = queueData.reports || {};
+    if (usable(waivers)) chips.append(link(`${queueData.waiver_claims} waiver claim${queueData.waiver_claims === 1 ? '' : 's'}`, data.links.transactions));
+    if (usable(trades)) {
+      chips.append(link(`${queueData.incoming_trades} trade${queueData.incoming_trades === 1 ? '' : 's'} to answer`, data.links.transactions, queueData.incoming_trades ? 'queue-urgent' : ''));
+      chips.append(link(`${queueData.outgoing_trades} sent`, data.links.transactions));
+    }
+    for (const [label, report] of [['Waivers', waivers], ['Trades', trades]]) {
+      chips.append(element('small', usable(report) ? '' : 'queue-warning', reportLabel(label, report)));
+    }
+    if (!queueComplete(queueData)) chips.append(retryButton(card, true));
+    queue.append(chips);
     applyFilter(); updateSummary();
   };
   const renderInjuryRoundup = payload => {
@@ -187,9 +258,11 @@
       const panel = element('article', 'command-injury-league');
       const head = element('header');
       head.append(element('strong', '', data.league_name || 'League'), element('small', '', data.week ? `Week ${data.week}` : 'Unavailable'));
-      panel.append(head);
+      panel.append(head, element('small', '', reportLabel('Injury report', data.verification)));
       if (data.error) {
         panel.append(element('p', 'queue-warning', data.error));
+      } else if (!usable(data.verification) && !data.injuries?.length) {
+        panel.append(element('p', 'queue-warning', 'Couldn’t verify injuries for your starters.'));
       } else if (!data.injuries?.length) {
         panel.append(element('p', 'all-clear', 'No injured saved starters reported by MFL.'));
       } else {
@@ -210,7 +283,7 @@
       grid.append(panel);
     });
     if (!leagues.length) grid.append(element('p', 'all-clear', 'No connected leagues are available.'));
-    if (updated) updated.textContent = `Updated ${new Date((payload.captured_at || Date.now() / 1000) * 1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})}`;
+    if (updated) updated.textContent = leagues.every(row => usable(row.verification)) ? 'Check times by league' : 'Some reports unavailable';
   };
   (async () => {
     try {
@@ -232,6 +305,8 @@
       .then(response => { if (!response.ok) throw new Error(); return response.json(); })
       .then(renderInjuryRoundup)
       .catch(() => {
+        const updated = document.querySelector('[data-injury-updated]');
+        if (updated) updated.textContent = 'Couldn’t verify';
         const grid = document.querySelector('[data-injury-grid]');
         if (grid) grid.replaceChildren(element('p', 'queue-warning', 'The weekly injury report could not refresh. League cards are still available below.'));
       });
@@ -243,16 +318,15 @@
       const rows = new Map((payload.leagues || []).map(item => [String(item.league_id), item]));
       cards.forEach(card => {
         const row = rows.get(card.dataset.commandLeague);
-        if (row && boardData.has(card.dataset.commandLeague)) renderQueue(card, row);
+        renderQueue(card, row || {});
         queueLoaded += 1;
       });
     } catch (_) {
       cards.forEach(card => {
-        const queue = card.querySelector('[data-command-queue]');
-        queue?.querySelector('.queue-loading')?.replaceWith(element('p', 'queue-warning', 'Pending transactions could not refresh. Open Review all to retry.'));
+        renderQueue(card, {});
         queueLoaded += 1;
       });
     }
-    updateSummary();
+    applyFilter(); updateSummary();
   })();
 })();

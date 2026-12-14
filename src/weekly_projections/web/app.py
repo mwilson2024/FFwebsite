@@ -357,6 +357,7 @@ class LineupPreview:
     starters: tuple[MFLPlayer, ...]
     current_projection: float
     projected_total: float
+    editor_view: str = "studio"
 
 
 @dataclass(frozen=True)
@@ -874,6 +875,7 @@ login_attempts: dict[str, list[float]] = {}
 login_attempts_lock = Lock()
 login_slots = BoundedSemaphore(4)
 trade_send_lock = Lock()
+review_draft_lock = Lock()
 pending_action_lock = Lock()
 social_send_lock = Lock()
 matchup_history_lock = Lock()
@@ -2538,6 +2540,7 @@ def _cached_session_read(
     ttl: int = 60,
     stale_ttl: int = 900,
     shared: bool = False,
+    verification: dict | None = None,
 ):
     """Coalesce display reads, serve bounded stale data, and stop 429 cascades.
 
@@ -2550,8 +2553,16 @@ def _cached_session_read(
     shared = shared or _report_cache_is_stable(label)
     cache_league_id = "mfl-global" if _global_report(label) else league_id
     cache_key = f"{current.year}:{cache_league_id}:report:{label}"
+    if verification is not None:
+        verification.update(state="unavailable", checked_at=None, stale=False)
 
-    def remember(value):
+    def remember(value, *, state="cached", stale=False, checked_at=None):
+        if verification is not None:
+            if checked_at is None:
+                observed = current.cache_observed_at.get(cache_key)
+                if observed is not None:
+                    checked_at = int(time.time() - max(0, time.monotonic() - observed))
+            verification.update(state=state, checked_at=checked_at, stale=stale)
         if label == "players" and isinstance(value, dict):
             current.player_catalog = value
         return value
@@ -2570,6 +2581,8 @@ def _cached_session_read(
             with shared_read_lock:
                 shared_cached = shared_read_cache.get(shared_key)
             if shared_cached:
+                if shared_cached is not cached:
+                    current.cache_observed_at.pop(cache_key, None)
                 current.read_cache[cache_key] = shared_cached
                 cached = shared_cached
                 if shared_cached[0] > now:
@@ -2577,6 +2590,7 @@ def _cached_session_read(
                     return remember(shared_cached[1])
         stale = cached if cached and cached[0] + max(0, stale_ttl) > now else None
         persistent_stale = None
+        persistent_checked_at = None
         if not stale and _persistent_report_identity(label):
             database_started = time.perf_counter()
             stored = _load_database_report_snapshot(current, league_id, label, stale_ttl)
@@ -2587,24 +2601,28 @@ def _cached_session_read(
             if stored:
                 value = stored["value"]
                 expires_at = int(stored["expires_at"])
+                persistent_checked_at = stored.get("captured_at") or None
                 if expires_at > wall_now:
                     cache_telemetry.record("database_hit")
                     remaining = max(1, min(ttl, expires_at - wall_now))
                     entry = (time.monotonic() + remaining, value)
                     current.read_cache[cache_key] = entry
-                    current.cache_observed_at[cache_key] = time.monotonic()
+                    if persistent_checked_at is not None:
+                        current.cache_observed_at[cache_key] = now - max(0, wall_now - persistent_checked_at)
+                    else:
+                        current.cache_observed_at.pop(cache_key, None)
                     if shared and shared_key:
                         _store_shared_read(shared_key, entry)
-                    return remember(value)
+                    return remember(value, checked_at=persistent_checked_at)
                 persistent_stale = value
         cooldown_until = current.provider_cooldowns.get(league_id, 0)
         if cooldown_until > now:
             if stale:
                 cache_telemetry.record("stale_hit")
-                return remember(stale[1])
+                return remember(stale[1], stale=True)
             if persistent_stale is not None:
                 cache_telemetry.record("stale_hit")
-                return remember(persistent_stale)
+                return remember(persistent_stale, stale=True, checked_at=persistent_checked_at)
             remaining = max(1, math.ceil(cooldown_until - now))
             raise MFLRateLimitError(
                 f"MFL reads are paused for {remaining} seconds after a rate limit. "
@@ -2618,7 +2636,7 @@ def _cached_session_read(
             shared_key=shared_key, cache_key=cache_key,
         ):
             cache_telemetry.record("stale_hit")
-            return remember(stale_value)
+            return remember(stale_value, stale=True, checked_at=persistent_checked_at)
         provider_started = time.perf_counter()
         try:
             value = loader()
@@ -2630,10 +2648,10 @@ def _cached_session_read(
             current.provider_cooldowns[league_id] = now + error.retry_after
             if stale:
                 cache_telemetry.record("stale_hit")
-                return remember(stale[1])
+                return remember(stale[1], stale=True)
             if persistent_stale is not None:
                 cache_telemetry.record("stale_hit")
-                return remember(persistent_stale)
+                return remember(persistent_stale, stale=True, checked_at=persistent_checked_at)
             raise
         except MFLApiError:
             cache_telemetry.record(
@@ -2642,10 +2660,10 @@ def _cached_session_read(
             )
             if stale:
                 cache_telemetry.record("stale_hit")
-                return remember(stale[1])
+                return remember(stale[1], stale=True)
             if persistent_stale is not None:
                 cache_telemetry.record("stale_hit")
-                return remember(persistent_stale)
+                return remember(persistent_stale, stale=True, checked_at=persistent_checked_at)
             raise
         cache_telemetry.record(
             "provider_read", elapsed_ms=(time.perf_counter() - provider_started) * 1000,
@@ -2657,7 +2675,26 @@ def _cached_session_read(
         if shared and shared_key:
             _store_shared_read(shared_key, entry)
         _save_database_report_snapshot(current, league_id, label, value, ttl, stale_ttl)
-        return remember(value)
+        return remember(value, state="checked")
+
+
+def _combined_verification(*reports: dict | None) -> dict:
+    if not all(reports):
+        return {}
+    times = [report.get("checked_at") for report in reports]
+    states = {report["state"] for report in reports}
+    return {
+        "state": "unavailable" if "unavailable" in states else "cached" if "cached" in states else "checked",
+        "checked_at": min(times) if all(times) else None,
+        "stale": any(report["stale"] for report in reports),
+    }
+
+
+def _verification_time(timestamp: int) -> str:
+    return datetime.fromtimestamp(timestamp, _APP_TIME_ZONE).strftime("%b %d, %I:%M %p %Z")
+
+
+templates.env.filters["verification_time"] = _verification_time
 
 
 def _seconds_until_daily_refresh(now: datetime | None = None) -> int:
@@ -2740,6 +2777,24 @@ def _cache_status_metadata(raw_label: str) -> dict[str, str]:
             "label": "MFL player catalog",
             "detail": "Public player identities, positions and NFL teams shared across connected leagues.",
             "cadence": "Checked daily",
+        }
+    if raw_label.startswith("live-scoring:"):
+        return {
+            "label": f"Week {raw_label.rsplit(':', 1)[-1]} scores",
+            "detail": "MFL matchup scores and published player lineup statuses.",
+            "cadence": "Refreshes when viewing the selected week",
+        }
+    if raw_label in {"pending-waivers", "pending-trades"}:
+        return {
+            "label": "Unprocessed claims" if raw_label == "pending-waivers" else "Incoming and outgoing offers",
+            "detail": "Pending activity for your franchise on MFL.",
+            "cadence": "Checked when viewing the queue",
+        }
+    if raw_label == "league-rosters" or raw_label.startswith("roster:"):
+        return {
+            "label": "League rosters" if raw_label == "league-rosters" else "Franchise roster",
+            "detail": "MFL roster membership as of the last check.",
+            "cadence": "Refreshes when viewing roster or lineup data",
         }
     if raw_label == "standings" or raw_label.startswith("standings:"):
         return {
@@ -2862,6 +2917,10 @@ def _cached_current_week(current: BrowserSession | None, client: MFLClient) -> i
         current, "mfl-global", "provider-week", client.current_week,
         ttl=300, stale_ttl=3600, shared=True,
     )
+    return _week_after_completed_games(current, client, reported)
+
+
+def _week_after_completed_games(current: BrowserSession, client: MFLClient, reported: int | None) -> int | None:
     if reported is None or not 1 <= reported <= 18:
         return reported
     if reported >= 18:
@@ -2879,23 +2938,6 @@ def _cached_current_week(current: BrowserSession | None, client: MFLClient) -> i
     except (MFLApiError, AttributeError):
         state = None
     return reported + 1 if isinstance(state, dict) and state.get("complete") is True else reported
-
-
-def _roll_forward_stale_selected_week(
-    current: BrowserSession | None,
-    requested_week: int | None,
-    current_week: int | None,
-) -> int | None:
-    """Move a remembered default forward while preserving explicit older-week browsing."""
-    if (
-        current is not None
-        and requested_week is not None
-        and requested_week == current.selected_week
-        and current_week is not None
-        and requested_week < current_week
-    ):
-        return current_week
-    return requested_week if requested_week is not None else current_week
 
 
 def _log_provider_error_once(
@@ -3170,6 +3212,10 @@ def _standings_groups(rows: list[dict], details) -> list[dict]:
 def _activity_time(timestamp: int | None) -> str:
     if timestamp is None:
         return "Time unavailable"
+    try:
+        return _verification_time(timestamp)
+    except (OverflowError, OSError, ValueError, TypeError):
+        return "Time unavailable"
 
 
 def _league_intelligence_cache_key(
@@ -3268,13 +3314,6 @@ def _build_league_intelligence_snapshot(
         "last_results_week": last_results_week,
         "last_week_results": last_week_results,
     }
-    try:
-        value = datetime.fromtimestamp(timestamp)
-        if os.name != "nt":
-            return value.strftime("%b %-d · %-I:%M %p")
-        return value.strftime("%b %d · %I:%M %p").replace(" 0", " ")
-    except (OverflowError, OSError, ValueError):
-        return "Time unavailable"
 
 
 def _league_hq(
@@ -4032,7 +4071,7 @@ def _load_lineup(
     include_score_context: bool = True,
     include_all_rank_sources: bool = False,
 ) -> tuple[int, LineupRecommendation, MFLLineupSettings, ProjectionBlend]:
-    def read(label, loader, *, ttl=60, stale_ttl=900, global_feed=False):
+    def read(label, loader, *, ttl=60, stale_ttl=900, global_feed=False, verification=None):
         if current is None:
             return loader()
         return _cached_session_read(
@@ -4042,16 +4081,18 @@ def _load_lineup(
             loader,
             ttl=ttl,
             stale_ttl=stale_ttl,
+            verification=verification,
         )
 
     current_week = _cached_current_week(current, client)
-    week = _roll_forward_stale_selected_week(current, requested_week, current_week)
+    week = requested_week if requested_week is not None else current_week
     if week is None:
         raise MFLApiError("MFL did not return the current lineup week")
     if not 1 <= week <= 18:
         raise MFLApiError("Choose a week from 1 through 18")
     live = None
     live_statuses: dict[str, str] = {}
+    live_verification: dict = {}
     try:
         refresh_state = _refresh_state_for_week(
             current, client, selected_week=week, current_week=current_week,
@@ -4061,7 +4102,7 @@ def _load_lineup(
         ) if refresh_state is not None else 30
         live = read(
             f"live-scoring:{week}", lambda: client.live_scoring(week=week),
-            ttl=live_ttl, stale_ttl=7 * 86400,
+            ttl=live_ttl, stale_ttl=7 * 86400, verification=live_verification,
         )
         for matchup in live.matchups:
             own = next(
@@ -4096,16 +4137,20 @@ def _load_lineup(
         # starter state in one league read. This materially reduces 429 risk.
         roster_ids = set(live_statuses)
         statuses = live_statuses
+        client.lineup_verification = live_verification
     else:
+        roster_verification: dict = {}
+        lineup_verification: dict = {}
         roster_ids = read(
             f"roster:{client.config.franchise_id}", client.roster_ids,
-            ttl=30, stale_ttl=300,
+            ttl=30, stale_ttl=300, verification=roster_verification,
         )
         statuses = read(
             f"roster-status:{client.config.franchise_id}:{week}",
             lambda: client.player_roster_statuses(roster_ids, week=week),
-            ttl=30, stale_ttl=300,
+            ttl=30, stale_ttl=300, verification=lineup_verification,
         )
+        client.lineup_verification = _combined_verification(roster_verification, lineup_verification)
         client.lineup_scores = {}
     roster = client.named_players(roster_ids)
     settings = read(
@@ -4139,13 +4184,17 @@ def _load_lineup(
         }
     except MFLApiError:
         projections = {}
+    injury_verification: dict = {}
     try:
         injuries = read(
             f"injuries:{week}", lambda: client.injuries(week=week),
-            ttl=300, stale_ttl=3600, global_feed=True,
+            ttl=300, stale_ttl=3600, global_feed=True, verification=injury_verification,
         )
-    except MFLApiError:
+    except MFLApiError as error:
+        if current:
+            _log_provider_error_once(current, client.config.league_id, "lineup_injuries_unavailable", error)
         injuries = {}
+    client.injury_verification = injury_verification
     include_espn, espn_rank_type, include_fantasypros, include_cbs = (
         (True, "PPR", True, True)
         if include_all_rank_sources
@@ -4594,6 +4643,8 @@ def _load_insights(
     )
     return {
         "week": week, "lineup": lineup, "settings": settings, "blend": blend,
+        "lineup_verification": getattr(client, "lineup_verification", None),
+        "injury_verification": getattr(client, "injury_verification", None),
         "rows": rows, "actions": active_actions,
         "acknowledged_actions": acknowledged_actions,
         "alert_count": sum(
@@ -4711,6 +4762,11 @@ def _load_live_scoring(
     return _load_live_scoring_week(client, requested_week=None, current=current)
 
 
+def _score_week(requested: int | None, remembered: int | None, current: int) -> int:
+    """Never roll forward a week explicitly selected in the scoreboard."""
+    return requested if requested is not None else max(current, remembered or current)
+
+
 def _load_live_scoring_week(
     client: MFLClient,
     *,
@@ -4718,18 +4774,20 @@ def _load_live_scoring_week(
     matchup_index: int | None = None,
     current: BrowserSession | None = None,
     include_reference: bool = True,
+    remembered_week: int | None = None,
 ) -> tuple[int, int, MFLLiveScoring, dict[str, str], HeadToHeadView | None]:
-    def read(label, loader, *, ttl=60, stale_ttl=900):
+    def read(label, loader, *, ttl=60, stale_ttl=900, verification=None):
         if current is None:
             return loader()
         return _cached_session_read(
             current, client.config.league_id, label, loader, ttl=ttl, stale_ttl=stale_ttl,
+            verification=verification,
         )
 
     current_week = _cached_current_week(current, client)
     if current_week is None:
         raise MFLApiError("MFL did not return the current scoring week")
-    week = _roll_forward_stale_selected_week(current, requested_week, current_week)
+    week = _score_week(requested_week, remembered_week, current_week)
     if week < 1 or week > 18:
         raise ValueError("Choose an NFL week from 1 through 18")
     refresh_state = _refresh_state_for_week(
@@ -4741,10 +4799,12 @@ def _load_live_scoring_week(
         current_week=current_week,
         refresh_state=refresh_state,
     ) if refresh_state is not None else 30
+    client.score_verification = {}
     live = read(
         f"live-scoring:{week}", lambda: client.live_scoring(week=week),
         ttl=score_ttl,
         stale_ttl=7 * 86400 if week == current_week else 60 * 86400,
+        verification=client.score_verification,
     )
     names = read("franchise-names", client.franchise_names, ttl=300, stale_ttl=86400)
     catalog = (
@@ -5041,6 +5101,14 @@ def _optional_int(value: str | int | None, label: str) -> int | None:
         raise ValueError(f"{label} must be a whole number") from error
 
 
+def _review_for_league(reviews, draft_id: str, league: MFLLeague):
+    """Look up an opaque review ID in the active session, scoped to its editor."""
+    review = reviews.get(draft_id) if draft_id else None
+    if review and review.league_id == league.id and review.franchise_id == league.franchise_id:
+        return review
+    return None
+
+
 def _stage_move(
     current: BrowserSession,
     *,
@@ -5051,6 +5119,7 @@ def _stage_move(
     bid: int | None,
     round_number: int | None,
     replace_existing: bool = False,
+    previous_review: str = "",
 ) -> tuple[str, AddDropPreview, MFLLeague]:
     league = _league(current, league_id)
     client = _client(current, league)
@@ -5095,6 +5164,7 @@ def _stage_move(
         bid=bid,
         round=round_number,
         replace_existing=replace_existing,
+        week=week,
     )
     if week is not None:
         blocked = {preview.drop.id} & roster_locked
@@ -5107,7 +5177,13 @@ def _stage_move(
             raise ValueError(f"Game already started; MFL has locked: {names}")
     _remember_catalog(current, client)
     pending_id = secrets.token_urlsafe(24)
-    current.pending_moves[pending_id] = preview
+    with review_draft_lock:
+        if previous_review:
+            previous = _review_for_league(current.pending_moves, previous_review, league)
+            if not previous or (previous.week is not None and previous.week != week):
+                raise ValueError("This review is no longer available. Check your pending MFL activity before trying again.")
+            del current.pending_moves[previous_review]
+        current.pending_moves[pending_id] = preview
     return pending_id, preview, league
 
 
@@ -5404,11 +5480,13 @@ def _safe_injury_roundup_payload(
     current: BrowserSession, selected: MFLLeague,
 ) -> dict[str, object]:
     try:
-        return _cached_session_read(
+        snapshot = {}
+        payload = _cached_session_read(
             current, selected.id, "injury-roundup",
             lambda: _build_injury_roundup_payload(current, selected),
-            ttl=6 * 3600, stale_ttl=2 * 86400,
+            ttl=6 * 3600, stale_ttl=2 * 86400, verification=snapshot,
         )
+        return {**payload, "verification": _command_feed_verification(payload.get("verification"), snapshot)}
     except (MFLApiError, ValueError) as error:
         if isinstance(error, MFLApiError):
             _log_provider_error_once(
@@ -5417,7 +5495,8 @@ def _safe_injury_roundup_payload(
         return {
             "league_id": selected.id, "league_name": selected.name,
             "error": "The injury report could not refresh for this league.",
-            "injuries": [], "updated_at": int(time.time()),
+            "injuries": [], "updated_at": None,
+            "verification": {"state": "unavailable", "checked_at": None, "stale": False},
         }
 
 
@@ -5466,6 +5545,9 @@ def _build_injury_roundup_payload(
         "league_name": selected.name,
         "week": insight["week"],
         "injuries": injuries,
+        "verification": _combined_verification(
+            insight.get("lineup_verification"), insight.get("injury_verification"),
+        ),
         "updated_at": int(time.time()),
         "links": {
             "lineup": f"/lineup?league={selected.id}&week={insight['week']}",
@@ -5493,11 +5575,39 @@ def command_center_league(request: Request, league_id: str):
 def _command_center_league_payload(
     current: BrowserSession, selected: MFLLeague,
 ) -> dict[str, object]:
-    return _cached_session_read(
+    snapshot = {}
+    payload = _cached_session_read(
         current, selected.id, "command-center",
         lambda: _build_command_center_league_payload(current, selected),
-        ttl=90, stale_ttl=1800,
+        ttl=90, stale_ttl=1800, verification=snapshot,
     )
+    # Reviews are private to this session, even when the brief came from storage.
+    with review_draft_lock:
+        reviews = [*current.pending_moves.values(), *current.pending_lineups.values()]
+    with trade_send_lock:
+        reviews.extend(item for item in current.trades.values() if item.status == "draft")
+    return {
+        **payload,
+        "local_reviews": sum(item.league_id == selected.id for item in reviews),
+        "reports": {
+            name: _command_feed_verification(report, snapshot)
+            for name, report in payload.get("reports", {}).items()
+        },
+        "snapshot": snapshot,
+    }
+
+
+def _command_feed_verification(report, snapshot: dict) -> dict:
+    """Use the underlying check time even when displaying a cached brief."""
+    if not report:
+        return {"state": "unknown", "checked_at": None, "stale": snapshot.get("stale", False)}
+    if report["state"] == "unavailable":
+        return report
+    return {
+        **report,
+        "state": "cached" if snapshot.get("state") == "cached" else report["state"],
+        "stale": report.get("stale", False) or snapshot.get("stale", False),
+    }
 
 
 def _safe_command_center_league_payload(
@@ -5602,12 +5712,6 @@ def _build_command_center_league_payload(
             "title": operation.title, "detail": operation.message, "status": operation.status,
         } for operation in reversed(current.operations)
             if operation.league_id == selected.id and operation.status in {"failed", "uncertain"}), None)
-        local_reviews = sum(
-            getattr(item, "league_id", "") == selected.id
-            and getattr(item, "status", "draft") == "draft"
-            for collection in (current.pending_moves.values(), current.pending_lineups.values(), current.trades.values())
-            for item in collection
-        )
         payload = {
             "league_id": selected.id, "name": selected.name, "week": week,
             "priority": priority, "priority_rank": priority_rank,
@@ -5643,7 +5747,11 @@ def _build_command_center_league_payload(
                 "unavailable": standings_error,
             },
             "watchlist_count": len(current.watchlists.get(selected.id, set())),
-            "local_reviews": local_reviews,
+            "reports": {
+                "scores": getattr(client, "score_verification", None) if own_team else {"state": "unavailable", "checked_at": None},
+                "lineup": insight.get("lineup_verification"),
+                "injuries": insight.get("injury_verification"),
+            },
             "recent_issue": recent_issue,
             "updated_at": int(time.time()),
             "links": {
@@ -5677,35 +5785,24 @@ def _command_center_queue_payload(
     current: BrowserSession, selected: MFLLeague,
 ) -> dict[str, object]:
     client = _client(current, selected)
-    errors = []
-    try:
-        claims = _cached_session_read(
-            current, selected.id, "pending-waivers", client.pending_waivers,
-            ttl=90, stale_ttl=1800,
-        )
-    except MFLApiError as error:
-        claims = ()
-        errors.append("waivers")
-        _log_provider_error_once(current, selected.id, "command_center_waivers_unavailable", error)
-    try:
-        trades = _cached_session_read(
-            current, selected.id, "pending-trades", client.pending_trades,
-            ttl=90, stale_ttl=1800,
-        )
-    except MFLApiError as error:
-        trades = ()
-        errors.append("trades")
-        _log_provider_error_once(current, selected.id, "command_center_trades_unavailable", error)
+    claims, waivers_report = _pending_mfl_report(
+        current, selected, "pending-waivers", client.pending_waivers, ttl=90, stale_ttl=1800,
+    )
+    trades, trades_report = _pending_mfl_report(
+        current, selected, "pending-trades", client.pending_trades, ttl=90, stale_ttl=1800,
+    )
+    reports = {"waivers": waivers_report, "trades": trades_report}
+    errors = [name for name, report in reports.items() if report["state"] == "unavailable" or report["stale"]]
     own = selected.franchise_id.zfill(4)
-    incoming = sum(trade.offering_team != own for trade in trades)
-    outgoing = len(trades) - incoming
+    incoming = sum(trade.offering_team != own for trade in trades) if "trades" not in errors else None
     return {
         "league_id": selected.id,
-        "waiver_claims": len(claims),
+        "waiver_claims": len(claims) if "waivers" not in errors else None,
         "incoming_trades": incoming,
-        "outgoing_trades": outgoing,
-        "pending_total": len(claims) + len(trades),
+        "outgoing_trades": len(trades) - incoming if incoming is not None else None,
+        "pending_total": len(claims) + len(trades) if not errors else None,
         "errors": errors,
+        "reports": reports,
     }
 
 
@@ -6440,9 +6537,12 @@ def decision_simulator_page(
 
 
 @app.get("/transactions", response_class=HTMLResponse)
-def transactions_page(request: Request, league: str, view: str = "overview"):
+def transactions_page(
+    request: Request, league: str, view: str = "overview",
+    check: Literal["waivers", "trades"] | None = None,
+):
     if view == "pending":
-        return _pending_transactions_page(request, league)
+        return _pending_transactions_page(request, league, check=check)
     current = _require_session(request)
     selected = _league(current, league)
     client = _client(current, selected)
@@ -6491,50 +6591,90 @@ def transactions_page(request: Request, league: str, view: str = "overview"):
         "session": current, "league": selected, "active_tool": "transactions",
         "page": "transactions", "page_title": "My activity", "error": error,
         "activity": own_activity, "catalog": catalog, "operations": operations,
-        "trades": trades, "blocks": blocks, "pending_moves": pending_moves,
+        "trades": [(key, draft) for key, draft in trades if draft.status != "draft"],
+        "pending_trades": [(key, draft) for key, draft in trades if draft.status == "draft"],
+        "blocks": blocks, "pending_moves": pending_moves,
         "pending_lineups": pending_lineups, "activity_time": _activity_time,
     })
 
 
-def _pending_transactions_page(request: Request, league: str):
+def _pending_mfl_report(
+    current: BrowserSession,
+    selected: MFLLeague,
+    label: str,
+    loader,
+    *,
+    cached_only: bool = False,
+    ttl: int = 30,
+    stale_ttl: int = 300,
+) -> tuple[tuple, dict[str, object]]:
+    """Keep feed availability separate from a successfully checked empty queue."""
+    verification = {"state": "unavailable", "checked_at": None, "stale": False}
+    items = ()
+    if cached_only:
+        # A retry on one queue leaves the other queue's read budget alone.
+        key = f"{current.year}:{selected.id}:report:{label}"
+        with current.read_lock:
+            now = time.monotonic()
+            cached = current.read_cache.get(key)
+            checked = current.cache_observed_at.get(key)
+            if checked is not None:
+                verification["checked_at"] = int(time.time() - (now - checked))
+            if cached and cached[0] + stale_ttl > now:
+                items = cached[1]
+                verification.update(state="cached", stale=cached[0] <= now)
+    else:
+        try:
+            items = _cached_session_read(
+                current, selected.id, label, loader, ttl=ttl, stale_ttl=stale_ttl,
+                verification=verification,
+            )
+        except MFLApiError as exc:
+            event = f"{label.replace('-', '_')}_unavailable"
+            _log_provider_error_once(current, selected.id, event, exc)
+    cooldown = current.provider_cooldowns.get(selected.id, 0) - time.monotonic()
+    if cooldown > 0:
+        verification["retry_after"] = math.ceil(cooldown)
+    checked_at = verification["checked_at"]
+    if checked_at is not None:
+        checked = datetime.fromtimestamp(checked_at, _APP_TIME_ZONE)
+        verification["checked_iso"] = checked.isoformat()
+        verification["checked_label"] = checked.strftime("%b %d, %I:%M %p %Z").replace(" 0", " ")
+    return items, verification
+
+
+def _pending_transactions_page(request: Request, league: str, *, check: str | None = None):
     current = _require_session(request)
     selected = _league(current, league)
     client = _client(current, selected)
-    claims: tuple[MFLPendingWaiver, ...] = ()
-    trades: tuple[MFLPendingTrade, ...] = ()
-    catalog: dict[str, MFLPlayer] = {}
+    claims, waiver_verification = _pending_mfl_report(
+        current, selected, "pending-waivers", client.pending_waivers,
+        cached_only=check == "trades",
+    )
+    trades, trade_verification = _pending_mfl_report(
+        current, selected, "pending-trades", client.pending_trades,
+        cached_only=check == "waivers",
+    )
+    catalog = current.player_catalog or {}
     team_names: dict[str, str] = {}
-    waiver_error = ""
-    trade_error = ""
-    try:
-        claims = _cached_session_read(
-            current, selected.id, "pending-waivers", client.pending_waivers,
-            ttl=30, stale_ttl=300,
-        )
-    except MFLApiError as exc:
-        _log_provider_error_once(current, selected.id, "pending_waivers_unavailable", exc)
-        waiver_error = "MFL could not load your pending waiver claims. No claim was changed."
-    try:
-        trades = _cached_session_read(
-            current, selected.id, "pending-trades", client.pending_trades,
-            ttl=30, stale_ttl=300,
-        )
-        team_names = {
-            key.zfill(4): value for key, value in _cached_session_read(
-                current, selected.id, "franchise-names", client.franchise_names,
-                ttl=300, stale_ttl=3600,
-            ).items()
-        }
-    except MFLApiError as exc:
-        _log_provider_error_once(current, selected.id, "pending_trades_unavailable", exc)
-        trade_error = "MFL could not load your pending trade offers. No offer was changed."
-    try:
-        catalog = _cached_session_read(
-            current, "mfl-global", "players", client.players,
-            ttl=86400, stale_ttl=_LEAGUE_STATIC_STALE_TTL, shared=True,
-        )
-    except MFLApiError as exc:
-        _log_provider_error_once(current, selected.id, "pending_assets_unavailable", exc)
+    if trades:
+        try:
+            team_names = {
+                key.zfill(4): value for key, value in _cached_session_read(
+                    current, selected.id, "franchise-names", client.franchise_names,
+                    ttl=300, stale_ttl=3600,
+                ).items()
+            }
+        except MFLApiError as exc:
+            _log_provider_error_once(current, selected.id, "pending_trade_team_names_unavailable", exc)
+    if (claims or trades) and not catalog:
+        try:
+            catalog = _cached_session_read(
+                current, "mfl-global", "players", client.players,
+                ttl=86400, stale_ttl=_LEAGUE_STATIC_STALE_TTL, shared=True,
+            )
+        except MFLApiError as exc:
+            _log_provider_error_once(current, selected.id, "pending_assets_unavailable", exc)
 
     own = selected.franchise_id.zfill(4)
     trade_rows = []
@@ -6553,7 +6693,8 @@ def _pending_transactions_page(request: Request, league: str):
         "session": current, "league": selected, "active_tool": "transactions",
         "page": "pending-claims", "page_title": "Pending waivers & trades",
         "claims": claims, "trade_rows": trade_rows, "catalog": catalog,
-        "error": "", "waiver_error": waiver_error, "trade_error": trade_error,
+        "error": "", "waiver_verification": waiver_verification,
+        "trade_verification": trade_verification,
         "activity_time": _activity_time,
     })
 
@@ -7056,13 +7197,19 @@ def data_status_page(
     prefix = f"{current.year}:{selected.id}:"
     global_prefix = f"{current.year}:mfl-global:"
     cache_rows = []
-    for key, entry in current.read_cache.items():
+    report_entries = []
+    with current.read_lock:
+        cache_entries = list(current.read_cache.items())
+        observed_times = dict(current.cache_observed_at)
+    for key, entry in cache_entries:
         if not (key.startswith(prefix) or key.startswith(global_prefix)):
             continue
         raw_label = key.split(":report:", 1)[-1]
         metadata = _cache_status_metadata(raw_label)
         remaining = int(entry[0] - now)
-        observed = current.cache_observed_at.get(key)
+        observed = observed_times.get(key)
+        if key.startswith(prefix):
+            report_entries.append((raw_label, entry[0], observed))
         cache_rows.append({
             **metadata, "fresh": remaining > 0,
             "remaining": max(0, remaining),
@@ -7071,6 +7218,24 @@ def data_status_page(
         })
     cache_rows.sort(key=lambda row: row["label"])
     cooldown = max(0, math.ceil(current.provider_cooldowns.get(selected.id, 0) - now))
+    feed_status = []
+    for title, exact_names, prefixes, href, action in (
+        ("Matchup scores", (), ("live-scoring:",), f"/scores?league={selected.id}", "Open Scores"),
+        ("Roster", ("league-rosters", f"roster:{selected.franchise_id}"), (), f"/lineup?league={selected.id}", "Open Lineup to sync"),
+        ("Pending waivers", ("pending-waivers",), (), f"/transactions?league={selected.id}&view=pending&check=waivers#queue-waivers", "Check pending waivers"),
+        ("Trade offers", ("pending-trades",), (), f"/transactions?league={selected.id}&view=pending&check=trades#queue-trades", "Check trade offers"),
+    ):
+        candidates = [entry for entry in report_entries if entry[0] in exact_names or entry[0].startswith(prefixes)]
+        latest = max(candidates, key=lambda entry: entry[2] or 0, default=None)
+        if latest and latest[0].startswith("live-scoring:"):
+            href += f"&week={latest[0].rsplit(':', 1)[-1]}"
+        feed_status.append({
+            "title": title, "href": href, "action": action,
+            "report": _cache_status_metadata(latest[0])["label"] if latest else None,
+            "state": "cached" if latest else "unknown",
+            "stale": bool(latest and latest[1] <= now),
+            "checked_at": int(time.time() - max(0, now - latest[2])) if latest and latest[2] is not None else None,
+        })
     database_status = _database_status()
     history_sources: tuple[MFLHistoricalLeague, ...] = ()
     history_source_error = ""
@@ -7103,6 +7268,7 @@ def data_status_page(
         "session": current, "league": selected, "active_tool": "data-status",
         "page": "data-status", "page_title": "Data status", "error": "",
         "cache_rows": cache_rows, "cooldown": cooldown, "refreshed": bool(refreshed),
+        "feed_status": feed_status,
         "database_status": database_status,
         "history_sources": history_sources,
         "history_rows": history_rows,
@@ -7607,6 +7773,7 @@ def hub_section(
             context.update(
                 week=week, matchup=matchup, own=own, current_week=current_week,
                 showing_previous=week < current_week,
+                score_verification=getattr(client, "score_verification", None),
             )
         elif section == "pickups":
             week, _, recommendations, _, _ = _load_player_board(
@@ -7881,6 +8048,7 @@ def rosters_page(request: Request, league: str, team: str = "", view: str = "tea
     client = _client(current, selected)
     teams: list[dict] = []
     all_players: list[dict] = []
+    roster_verification = {}
     error: str | None = None
     try:
         details = _cached_session_read(
@@ -7889,7 +8057,7 @@ def rosters_page(request: Request, league: str, team: str = "", view: str = "tea
         )
         league_rosters = _cached_session_read(
             current, selected.id, "league-rosters", client.trade_rosters,
-            ttl=60, stale_ttl=600,
+            ttl=60, stale_ttl=600, verification=roster_verification,
         )
         catalog = _cached_session_read(
             current, "mfl-global", "players", client.players,
@@ -7963,6 +8131,7 @@ def rosters_page(request: Request, league: str, team: str = "", view: str = "tea
             "teams": teams,
             "all_players": all_players,
             "roster_player_count": sum(len(team["players"]) for team in teams),
+            "roster_verification": roster_verification,
             "error": error,
             "week": current.selected_week,
             "roster_view": "players" if view == "players" and not team else "teams",
@@ -8044,11 +8213,12 @@ def _market_enrichment_context(
 
 
 @app.get("/moves", response_class=HTMLResponse)
-def moves(request: Request, league: str, q: str = "", error: str = ""):
+def moves(request: Request, league: str, q: str = "", error: str = "", draft: str = ""):
     current = _session(request)
     if not current:
         return RedirectResponse("/", status_code=303)
     selected = _league(current, league)
+    move_draft = _review_for_league(current.pending_moves, draft, selected)
     client = _client(current, selected)
     api_error: str | None = error[:300] or None
     roster: list[MFLPlayer] = []
@@ -8093,6 +8263,19 @@ def moves(request: Request, league: str, q: str = "", error: str = ""):
         key=lambda item: item[1].casefold(),
     )
     default_market_filter, default_market_count, default_market_label = _market_default_filter(recommendations)
+    draft_notice = ""
+    if draft and not move_draft:
+        draft_notice = "This draft is no longer available. Check your pending activity before starting another move."
+    elif move_draft:
+        # The initial pool can still show a previously browsed week. Check the
+        # real market week during review instead of discarding this selection.
+        draft_notice = "Draft restored. Check ownership and kickoff locks before reviewing."
+        if move_draft.week:
+            draft_notice = f"Week {move_draft.week} draft restored. Review to verify the current week and kickoff locks."
+        if not any(item.player.id == move_draft.add.id and not item.is_rostered for item in recommendations):
+            draft_notice = f"{move_draft.add.name} is no longer in the available player pool. Choose another player to add."
+        elif not any(player.id == move_draft.drop.id for player in roster):
+            draft_notice = f"{move_draft.drop.name} is no longer on the displayed roster. Choose another player to drop."
     market_ranks = _player_market_rank_maps(recommendations, blend)
     primary_rank_key = {
         "mfl": "mfl", "combined": "combined", "fantasypros-half": "fantasypros",
@@ -8166,6 +8349,9 @@ def moves(request: Request, league: str, q: str = "", error: str = ""):
             "market_verified": market_verified,
             "market_snapshot_revision": market_snapshot_revision,
             "market_snapshot_captured_at": market_snapshot_captured_at,
+            "move_draft": move_draft,
+            "editing_review": draft if move_draft else "",
+            "draft_notice": draft_notice,
         },
     )
 
@@ -8177,12 +8363,16 @@ def sync_lineup_from_mfl(
     week: int = Form(...),
     csrf_token: str = Form(...),
     view: str = Form(""),
+    draft: str = Form(""),
 ):
     """Refresh only the MFL lineup week the owner is currently viewing."""
     current = _require_session(request)
     _check_csrf(current, csrf_token)
     selected = _league(current, league)
     view_query = {"view": view} if view in {"classic", "studio"} else {}
+    review = _review_for_league(current.pending_lineups, draft, selected)
+    if review and review.week == week:
+        view_query["draft"] = draft
     if not 1 <= week <= 18:
         raise HTTPException(status_code=400, detail="Choose a valid week")
 
@@ -8247,6 +8437,7 @@ def lineup_page(
     synced: str = "",
     week: int | None = None,
     view: str = "studio",
+    draft: str = "",
 ):
     current = _session(request)
     if not current:
@@ -8254,9 +8445,13 @@ def lineup_page(
     selected = _league(current, league)
     if view not in {"classic", "studio"}:
         raise HTTPException(status_code=400, detail="Choose the lineup editor or Lineup Studio")
+    lineup_draft = _review_for_league(current.pending_lineups, draft, selected)
+    if lineup_draft:
+        week = lineup_draft.week
+        view = lineup_draft.editor_view
     client = _client(current, selected)
     api_error: str | None = error[:300] or None
-    requested_week = week if week is not None else current.selected_week
+    requested_week = week
     recommendation: LineupRecommendation | None = None
     settings = None
     blend = ProjectionBlend(scores={}, mfl_scores={}, ml_scores={}, ml_matched=0)
@@ -8299,8 +8494,24 @@ def lineup_page(
             window=caught.retry_after if isinstance(caught, MFLRateLimitError) else 120,
         )
         api_error = str(caught)
-    if week is not None and 1 <= week <= 18:
-        _set_selected_week(current, week)
+    draft_starters = None
+    draft_notice = ""
+    if draft and not lineup_draft:
+        draft_notice = "This lineup draft is no longer available."
+    elif lineup_draft and recommendation and week == lineup_draft.week:
+        requested_starters = {player.id for player in lineup_draft.starters}
+        draft_starters = sorted(
+            item.player.id for item in recommendation.players
+            if (item.currently_starting if item.locked or item.roster_status in {"IR", "TS"}
+                else item.player.id in requested_starters)
+        )
+        draft_notice = (
+            "Draft restored. Review your changes before confirming with MFL."
+            if requested_starters == set(draft_starters)
+            else "Roster availability or kickoff locks changed. Check the restored lineup before reviewing."
+        )
+    elif lineup_draft and recommendation:
+        draft_notice = "This draft belongs to a different scoring week."
     return templates.TemplateResponse(
         request=request,
         name="lineup_studio.html" if view == "studio" else "lineup.html",
@@ -8315,6 +8526,7 @@ def lineup_page(
             "studio_initial_slots": sorted(assign_lineup_slots((item.player for item in recommendation.players if item.currently_starting), settings, editor=True), key=lambda pair: pair[0] in {"DEF", "DST", "D/ST"}) if recommendation and settings else [],
             "current_slots": {player.id: slot for slot,player in assign_lineup_slots((item.player for item in recommendation.players if item.currently_starting), settings) if player} if recommendation and settings else {},
             "lineup_visible": getattr(client, "lineup_visible", True),
+            "lineup_verification": getattr(client, "lineup_verification", None),
             "games": getattr(client, "week_games", {}),
             "schedule_complete": getattr(client, "week_schedule_complete", False),
             "player_scores": getattr(client, "lineup_scores", {}),
@@ -8341,6 +8553,9 @@ def lineup_page(
             "emergency_priority_players": emergency_priority_players,
             "emergency_message": emergency if emergency in {"enabled", "disabled"} else "",
             "lineup_synced": synced == "1",
+            "draft_starters": draft_starters,
+            "draft_notice": draft_notice,
+            "editing_review": draft if draft_starters is not None else "",
             "error": api_error,
         },
     )
@@ -8381,6 +8596,8 @@ def multi_scores_league(request: Request, league_id: str, week: int | None = Non
         selected_week, current_week, live, _, _ = _load_live_scoring_week(
             client, requested_week=week, current=current, include_reference=False,
         )
+        score_verification = getattr(client, "score_verification", None)
+        refresh = getattr(client, "live_refresh_state", None) or {}
         matchups = []
         for index in range(len(live.matchups)):
             _, _, _, _, view = _load_live_scoring_week(
@@ -8413,6 +8630,9 @@ def multi_scores_league(request: Request, league_id: str, week: int | None = Non
             "week": selected_week,
             "current_week": current_week,
             "matchups": matchups,
+            "verification": score_verification,
+            "refresh_active": selected_week == current_week and bool(refresh.get("active")),
+            "next_kickoff": refresh.get("next_kickoff") if selected_week == current_week else None,
             "live": any(item["game_state"] == "Live" for item in matchups),
             "updated_at": int(time.time()),
         }
@@ -8429,13 +8649,24 @@ def multi_scores_league(request: Request, league_id: str, week: int | None = Non
 
 
 @app.get("/scores", response_class=HTMLResponse)
-def scores_page(request: Request, league: str, week: int | None = None, matchup: str = "", view: str = "timeline"):
+def scores_page(
+    request: Request, league: str, week: int | None = None, matchup: str = "",
+    view: str = "timeline", matchup_week: int | None = None,
+):
     current = _session(request)
     if not current:
         return RedirectResponse("/", status_code=303)
     selected = _league(current, league)
     if view not in {"matchup", "timeline", "all", "multi"}:
         raise HTTPException(status_code=400, detail="Choose matchup, timeline, or league scoreboard")
+    # The form's matchup options come from the week already rendered. A change
+    # in its week selector must not reuse an index from those older options.
+    if week is None or (matchup_week is not None and matchup_week != week):
+        matchup = ""
+    try:
+        matchup_index = int(matchup) if matchup else None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Choose a valid matchup")
     if view == "multi":
         return templates.TemplateResponse(
             request=request,
@@ -8445,12 +8676,11 @@ def scores_page(request: Request, league: str, week: int | None = None, matchup:
                 "league": selected,
                 "leagues": current.leagues,
                 "active_tool": "scores",
+                "week": week if week is not None and 1 <= week <= 18 else None,
+                "viewed_matchup": matchup_index,
+                "score_view": view,
             },
         )
-    try:
-        matchup_index = int(matchup) if matchup else None
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Choose a valid matchup")
     client = _client(current, selected)
     api_error: str | None = None
     selected_week: int | None = None
@@ -8460,9 +8690,10 @@ def scores_page(request: Request, league: str, week: int | None = None, matchup:
     head_to_head: HeadToHeadView | None = None
     try:
         selected_week, current_week, live, franchise_names, head_to_head = (
-            _load_live_scoring_week(client, requested_week=week if week is not None else current.selected_week,
-                                   current=current,
-                                   **({"matchup_index": matchup_index} if matchup_index is not None else {}))
+            _load_live_scoring_week(
+                client, requested_week=week, remembered_week=current.selected_week, current=current,
+                **({"matchup_index": matchup_index} if matchup_index is not None and view != "all" else {}),
+            )
         )
         _remember_catalog(current, client)
     except (MFLApiError, ValueError) as caught:
@@ -8524,6 +8755,7 @@ def scores_page(request: Request, league: str, week: int | None = None, matchup:
             "current_week": current_week,
             "weeks": range(1, 19),
             "live": live,
+            "score_verification": getattr(client, "score_verification", None) if live is not None else None,
             "franchise_names": franchise_names,
             "head_to_head": head_to_head,
             "refresh_seconds": 60 if refresh_state["active"] else 0,
@@ -8564,6 +8796,8 @@ def preview_lineup(
     league_id: str = Form(...),
     week: int = Form(...),
     starter_ids: list[str] = Form(default=[]),
+    editor_view: Literal["classic", "studio"] = Form("studio"),
+    editing_review: str = Form(""),
 ):
     current = _require_session(request)
     _check_csrf(current, csrf_token)
@@ -8665,14 +8899,22 @@ def preview_lineup(
             ),
             current_projection=sum(projections.get(player.id, 0.0) for player in current_players),
             projected_total=sum(projections.get(player.id, 0.0) for player in selected_players),
+            editor_view=editor_view,
         )
         _remember_catalog(current, client)
+        pending_id = secrets.token_urlsafe(24)
+        with review_draft_lock:
+            if editing_review:
+                previous = _review_for_league(current.pending_lineups, editing_review, league)
+                if not previous or previous.week != week:
+                    raise ValueError("This lineup draft is no longer available. Sync the lineup and review again.")
+                del current.pending_lineups[editing_review]
+            current.pending_lineups[pending_id] = preview
     except (MFLApiError, ValueError) as caught:
         log_error("lineup_review_failed", caught)
-        query = urlencode({"league": league_id, "week": week, "error": str(caught), "ref": request.state.error_reference})
+        query = urlencode({"league": league_id, "week": week, "view": editor_view, "draft": editing_review,
+                           "error": str(caught), "ref": request.state.error_reference})
         return RedirectResponse(f"/lineup?{query}", status_code=303)
-    pending_id = secrets.token_urlsafe(24)
-    current.pending_lineups[pending_id] = preview
     return RedirectResponse(f"/lineup/preview/{pending_id}", status_code=303)
 
 
@@ -8714,7 +8956,8 @@ def revisit_lineup_preview(request: Request):
 def submit_lineup(request: Request, pending_id: str, csrf_token: str = Form(...)):
     current = _require_session(request)
     _check_csrf(current, csrf_token)
-    preview = current.pending_lineups.pop(pending_id, None)
+    with review_draft_lock:
+        preview = current.pending_lineups.pop(pending_id, None)
     if not preview:
         raise HTTPException(status_code=404, detail="This lineup preview expired")
     league = _league(current, preview.league_id)
@@ -8865,6 +9108,7 @@ def preview_move(
     bid: str = Form(""),
     round_number: str = Form(""),
     replace_existing: str = Form(""),
+    editing_review: str = Form(""),
 ):
     current = _require_session(request)
     _check_csrf(current, csrf_token)
@@ -8878,10 +9122,12 @@ def preview_move(
             bid=_optional_int(bid, "Bid"),
             round_number=_optional_int(round_number, "Round"),
             replace_existing=replace_existing == "1",
+            previous_review=editing_review,
         )
     except (MFLApiError, ValueError) as error:
         log_error("move_review_failed", error)
-        query = urlencode({"league": league_id, "error": str(error), "ref": request.state.error_reference})
+        query = urlencode({"league": league_id, "draft": editing_review,
+                           "error": str(error), "ref": request.state.error_reference})
         return RedirectResponse(
             f"/moves?{query}", status_code=303
         )
@@ -8918,7 +9164,8 @@ def show_preview(request: Request, pending_id: str):
 def submit_move(request: Request, pending_id: str, csrf_token: str = Form(...)):
     current = _require_session(request)
     _check_csrf(current, csrf_token)
-    preview = current.pending_moves.pop(pending_id, None)
+    with review_draft_lock:
+        preview = current.pending_moves.pop(pending_id, None)
     if not preview:
         raise HTTPException(status_code=404, detail="This move preview expired")
     league = _league(current, preview.league_id)
@@ -8930,6 +9177,10 @@ def submit_move(request: Request, pending_id: str, csrf_token: str = Form(...)):
     try:
         client.validate_add_drop(preview)
         week = client.current_week()
+        if preview.week is not None and week != preview.week:
+            week = _week_after_completed_games(current, client, week)
+            if week != preview.week:
+                raise ValueError("The current week could not be matched to this review. Recheck the player market before submitting.")
         if week is not None:
             locked = _locked_player_ids(
                 [preview.add, preview.drop],
@@ -9047,14 +9298,17 @@ def submit_move(request: Request, pending_id: str, csrf_token: str = Form(...)):
 
 
 @app.get("/trades", response_class=HTMLResponse)
-def trades_page(request: Request, league: str, target: str = "", give: str = "", receive: str = "", wanted: str = "", package_size: int = 2):
+def trades_page(request: Request, league: str, target: str = "", give: str = "", receive: str = "", wanted: str = "", package_size: int = 2, draft: str = ""):
     current = _session(request)
     if not current:
         return RedirectResponse("/", status_code=303)
     selected = _league(current, league)
+    trade_draft = _review_for_league(current.trades, draft, selected)
+    if trade_draft and trade_draft.status != "draft":
+        trade_draft = None
     client = _client(current, selected)
     names, own_players, other_players, own_picks, other_picks, error = {}, [], [], [], [], None
-    target = target.zfill(4) if target else ""
+    target = trade_draft.target if trade_draft else target.zfill(4) if target else ""
     try:
         league_names = _cached_session_read(current, selected.id, "franchise-names", client.franchise_names, ttl=300)
         names = {key.zfill(4): value for key, value in league_names.items()
@@ -9100,12 +9354,39 @@ def trades_page(request: Request, league: str, target: str = "", give: str = "",
     except (MFLApiError, ValueError) as exc:
         log_error("trade_rosters_failed", exc)
         error = str(exc) if isinstance(exc, ValueError) else "MFL could not load the selected roster. Use Load rosters to retry. If it keeps failing, disconnect and sign in again. No offer was sent."
+    selected_give = {player.id for player in trade_draft.give} if trade_draft else set(give.split(","))
+    selected_receive = {player.id for player in trade_draft.receive} if trade_draft else {receive}
+    selected_give_assets = {asset.code for asset in trade_draft.give_assets} if trade_draft else set()
+    selected_receive_assets = {asset.code for asset in trade_draft.receive_assets} if trade_draft else set()
+    draft_notice = ""
+    if draft and not trade_draft:
+        draft_notice = "This draft is no longer available. Check pending offers before rebuilding it."
+    elif trade_draft and not error:
+        missing = [
+            item.label if hasattr(item, "label") else item.name
+            for before, available in (
+                (trade_draft.give, {player.id for player in own_players}),
+                (trade_draft.receive, {player.id for player in other_players}),
+                (trade_draft.give_assets, {asset.code for asset in own_picks}),
+                (trade_draft.receive_assets, {asset.code for asset in other_picks}),
+            )
+            for item in before
+            if getattr(item, "code", item.id if isinstance(item, MFLPlayer) else None) not in available
+        ]
+        draft_notice = (
+            "Draft restored. Recheck both sides before reviewing."
+            if not missing
+            else f"These selections are unavailable now: {', '.join(missing)}. Check both sides before reviewing."
+        )
     return templates.TemplateResponse(request=request, name="trades.html", context={
         "session": current, "league": selected, "teams": names, "target": target,
         "own_players": own_players, "other_players": other_players,
         "own_picks": own_picks, "other_picks": other_picks,
         "error": error, "week": current.selected_week,
-        "suggested_give": set(give.split(",")), "suggested_receive": receive,
+        "selected_give": selected_give, "selected_receive": selected_receive,
+        "selected_give_assets": selected_give_assets, "selected_receive_assets": selected_receive_assets,
+        "trade_comments": trade_draft.comments if trade_draft else "",
+        "editing_review": draft if trade_draft else "", "draft_notice": draft_notice,
         "wanted": wanted, "package_size": package_size if package_size in {1,2} else 2,
     })
 
@@ -9114,7 +9395,8 @@ def trades_page(request: Request, league: str, target: str = "", give: str = "",
 def preview_trade(request: Request, league: str = Form(...), target: str = Form(...),
                   give: list[str] = Form(default=[]), receive: list[str] = Form(default=[]),
                   give_asset: list[str] = Form(default=[]), receive_asset: list[str] = Form(default=[]),
-                  comments: str = Form(default="", max_length=500), csrf_token: str = Form(...)):
+                  comments: str = Form(default="", max_length=500), csrf_token: str = Form(...),
+                  editing_review: str = Form("")):
     current = _require_session(request)
     _check_csrf(current, csrf_token)
     selected = _league(current, league)
@@ -9137,14 +9419,21 @@ def preview_trade(request: Request, league: str = Form(...), target: str = Form(
             raise ValueError("Draft-pick details are unavailable. Reload the trade builder before reviewing.")
     except ValueError as exc:
         return templates.TemplateResponse(request=request, name="trade_review.html", status_code=400,
-            context={"session": current, "league": selected, "draft": None, "validation_error": str(exc)})
+            context={"session": current, "league": selected, "draft": None, "validation_error": str(exc),
+                     "editing_review": editing_review})
     except MFLApiError as exc:
         log_error("trade_preview_failed", exc)
         return templates.TemplateResponse(request=request, name="trade_review.html", status_code=502,
             context={"session": current, "league": selected, "draft": None,
-                     "validation_error": "MFL could not verify this trade. No offer was sent."})
+                     "validation_error": "MFL could not verify this trade. No offer was sent.",
+                     "editing_review": editing_review})
     pending_id = secrets.token_urlsafe(24)
     with trade_send_lock:
+        if editing_review:
+            previous = _review_for_league(current.trades, editing_review, selected)
+            if not previous or previous.status != "draft" or previous.target != target:
+                raise HTTPException(status_code=409, detail="This trade draft is no longer available. Check pending offers before rebuilding it.")
+            del current.trades[editing_review]
         # Bounded session memory, including receipts used to prevent resubmission.
         if len(current.trades) >= 50:
             oldest = next((key for key, draft in current.trades.items() if draft.status != "sending"), None)
@@ -9204,6 +9493,8 @@ def send_trade(request: Request, pending_id: str, csrf_token: str = Form(...)):
         draft.status = "uncertain"
         draft.message = "MFL did not confirm the offer. Check Pending Trades on MFL before creating another offer. This request will not be sent again."
         log_error("trade_send_unconfirmed", exc)
+    if draft.status in {"sent", "uncertain"}:
+        _clear_report_cache(current, selected.id, "pending-trades", "activity")
     return RedirectResponse(f"/trades/review/{pending_id}", status_code=303)
 
 
@@ -10021,37 +10312,28 @@ def api_player_market_pending_claims(request: Request, league: str):
     current = _require_session(request)
     selected = _league(current, league)
     client = _client(current, selected)
-    try:
-        claims = _cached_session_read(
-            current,
-            selected.id,
-            "pending-waivers",
-            client.pending_waivers,
-            ttl=60,
-            stale_ttl=300,
-        )
-    except MFLApiError as error:
-        _log_provider_error_once(
-            current, selected.id, "player_market_pending_waivers_unavailable", error,
-        )
-        return JSONResponse(
-            {
-                "detail": "MFL could not verify your pending waiver claims right now.",
-                "reference": request.state.error_reference,
-            },
-            status_code=503,
-        )
+    claims, verification = _pending_mfl_report(
+        current, selected, "pending-waivers", client.pending_waivers, ttl=60,
+    )
     catalog = current.player_catalog or {}
-    return {
+    available = verification["state"] != "unavailable"
+    current_list = available and not verification["stale"]
+    payload = {
         "league_id": selected.id,
-        "count": len(claims),
+        "count": len(claims) if current_list else None,
+        "verification": verification,
         "html": templates.env.get_template("_pending_waivers_market.html").render(
             session=current,
             league=selected,
             claims=claims,
             catalog=catalog,
+            verification=verification,
         ),
     }
+    if not available:
+        payload["reference"] = request.state.error_reference
+        return JSONResponse(payload, status_code=503)
+    return payload
 
 
 @app.get("/api/player-market/enrichment")

@@ -1,0 +1,7 @@
+{% if verification %}
+  {% if verification.state == 'checked' %}Checked with MFL
+  {% elif verification.state == 'cached' %}{{ 'Older cached data' if verification.stale else 'Cached data' }}
+  {% elif verification.state == 'unavailable' %}Couldn’t verify with MFL
+  {% else %}Check time unavailable{% endif %}
+  {% if verification.checked_at %} · Last checked {{ verification.checked_at|verification_time }}{% endif %}
+{% endif %}

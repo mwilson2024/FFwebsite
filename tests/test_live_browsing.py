@@ -53,8 +53,9 @@ def test_completed_nfl_schedule_advances_stale_remembered_week(monkeypatch):
             return {'active': False, 'next_kickoff': None, 'complete': True}
 
     assert web._cached_current_week(current, WeekClient()) == 5
-    assert web._roll_forward_stale_selected_week(current, 4, 5) == 5
-    assert web._roll_forward_stale_selected_week(current, 3, 5) == 3
+    assert web._score_week(None, current.selected_week, 5) == 5
+    assert web._score_week(4, current.selected_week, 5) == 4
+    assert web._score_week(3, current.selected_week, 5) == 3
 
 
 def test_other_matchup_selection_loads_its_players_and_keeps_week(monkeypatch):
@@ -89,10 +90,21 @@ def test_other_matchup_selection_loads_its_players_and_keeps_week(monkeypatch):
     multi_page = client.get('/scores?league=1&view=multi')
     assert multi_page.status_code == 200
     assert 'Multi-league live scores' in multi_page.text
-    assert '/static/multi-scores.js?v=2' in multi_page.text
+    assert '/static/multi-scores.js?v=20261214-week' in multi_page.text
+    prior = client.get('/scores?league=1&view=multi&week=1&matchup=1')
+    assert 'data-score-week="1"' in prior.text
+    assert 'week=1&amp;view=matchup&amp;matchup=1' in prior.text
+    changed = client.get('/scores?league=1&week=1&view=matchup&matchup=1&matchup_week=2')
+    assert 'Player 1' in changed.text and 'Player 3' not in changed.text
+    assert 'Cached data' in changed.text and 'Last checked' in changed.text
     assert '/static/multi-scores-follow.css?v=1' in multi_page.text
     multi = client.get('/api/multi-scores/1').json()
     assert multi['name'] == 'League' and multi['week'] == 1
+    assert multi['next_kickoff'] == 2000000000 and not multi['refresh_active']
+    assert multi['verification']['state'] == 'cached'
+    other_week = client.get('/api/multi-scores/1?week=2').json()
+    assert other_week['week'] == 2 and other_week['next_kickoff'] is None
+    assert not other_week['refresh_active']
     assert len(multi['matchups']) == 2
     assert [team['name'] for team in multi['matchups'][1]['teams']] == ['Team 3', 'Team 4']
     assert multi['matchups'][1]['teams'][0]['players'][0]['name'] == 'Player 3'

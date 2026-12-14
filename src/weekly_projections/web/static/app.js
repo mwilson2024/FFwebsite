@@ -557,7 +557,8 @@
     if (selectedCopy) selectedCopy.textContent = picked
       ? `${picked.dataset.playerName}${picked.dataset.waiverOnly === "true" ? " · waiver claim only" : ""}`
       : "Choose a free agent or waiver target above";
-    if (reviewButton) reviewButton.disabled = !(picked && dropSelect?.value);
+    const drop = dropSelect?.selectedOptions[0];
+    if (reviewButton) reviewButton.disabled = !(picked && !picked.disabled && drop?.value && !drop.disabled);
     if (moveShortcut) moveShortcut.hidden = !picked || moveBuilderVisible;
   };
 
@@ -613,7 +614,7 @@
 
   const updateModeFields = () => {
     const picked = document.querySelector('input[name="add_id"]:checked');
-    const waiverOnly = picked?.dataset.waiverOnly === "true";
+    const waiverOnly = picked && !picked.disabled && picked.dataset.waiverOnly === "true";
     const immediateOption = modeSelect?.querySelector('option[value="fcfs"]');
     if (immediateOption) immediateOption.disabled = waiverOnly;
     if (waiverOnly && modeSelect?.value === "fcfs") modeSelect.value = "waiver";
@@ -622,7 +623,10 @@
       const kind = field.dataset.modeField;
       field.hidden = mode === "fcfs" || (kind === "bid" && mode !== "blind-bid");
       const input = field.querySelector("input");
-      if (input) input.required = (kind === "round" && mode === "waiver") || (kind === "bid" && mode === "blind-bid");
+      if (input) {
+        input.disabled = field.hidden;
+        input.required = (kind === "round" && mode === "waiver") || (kind === "bid" && mode === "blind-bid");
+      }
     });
   };
 
@@ -698,6 +702,7 @@
       return false;
     }
     if (marketWorkspace) marketWorkspace.dataset.marketVerified = "true";
+    const invalidChoices = [];
     rows.forEach((row) => {
       const player = data.players?.[row.dataset.playerId];
       if (!player) return;
@@ -708,6 +713,10 @@
         addControl.disabled = Boolean(player.is_rostered || !player.is_claimable);
         addControl.dataset.marketStatus = player.market_status;
         addControl.dataset.waiverOnly = ["waiver", "locked"].includes(player.market_status) ? "true" : "false";
+        if (addControl.disabled && addControl.checked) {
+          invalidChoices.push(`${addControl.dataset.playerName} cannot be added or claimed`);
+          addControl.checked = false;
+        }
       }
     });
     const summaryTargets = {
@@ -725,20 +734,30 @@
       const locked = lockedDrops.has(option.dataset.dropPlayer);
       option.disabled = locked;
       option.textContent = `${option.dataset.dropLabel}${locked ? " · LOCKED" : ""}`;
-      if (locked && option.selected) dropSelect.value = "";
+      if (locked && option.selected) {
+        invalidChoices.push(`${option.dataset.dropLabel} is locked`);
+        dropSelect.value = "";
+      }
     });
     const lockStatus = document.getElementById("drop-lock-status");
     if (lockStatus) lockStatus.textContent = "Ownership and kickoff locks are verified. Started games stay locked and cannot be dropped.";
+    const draftNotice = document.getElementById("move-draft-notice");
+    const previousMode = modeSelect?.value;
+    updateModeFields();
+    if (draftNotice && invalidChoices.length) {
+      draftNotice.textContent = `MFL availability changed: ${invalidChoices.join("; ")}. Review your choices.`;
+    } else if (draftNotice && previousMode === "fcfs" && modeSelect?.value === "waiver") {
+      draftNotice.textContent = "MFL now requires a waiver claim for this player. Check the claim type and round.";
+    }
     applyFilters();
     updateReviewState();
     return true;
   };
   const scheduleMarketEnrichment = () => {
     const loadExtrasInOrder = async () => {
+      // Check claims before optional projections, keeping provider reads serial.
+      await loadPendingClaims();
       await enrichMarket();
-      // Do not burst the pending-waiver request alongside the larger market
-      // verification/enrichment requests. MFL applies one shared rate budget.
-      window.setTimeout(loadPendingClaims, 1000);
     };
     if ("requestIdleCallback" in window) window.requestIdleCallback(loadExtrasInOrder, { timeout: 1500 });
     else window.setTimeout(loadExtrasInOrder, 0);
@@ -747,7 +766,7 @@
     const url = marketWorkspace?.dataset.playerMarketEnrichment;
     if (!url || !rows.length) return;
     try {
-      const response = await fetch(url, { headers: { "Accept": "application/json" } });
+      const response = await fetch(url, { headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(30000) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Player intelligence is unavailable.");
       if (!applyMarketVerification(data)) return;
@@ -849,7 +868,7 @@
       return;
     }
     try {
-      const response = await fetch(url, { headers: { "Accept": "application/json" } });
+      const response = await fetch(url, { headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(30000) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "MFL verification is unavailable.");
       if (!applyMarketVerification(data)) return;
@@ -864,24 +883,37 @@
   if (marketWorkspace) verifyMarket();
 
   const pendingClaimsCard = document.querySelector("[data-pending-claims-url]");
+  const pendingClaimsRetry = pendingClaimsCard?.querySelector("[data-check-pending-claims]");
+  let pendingClaimsLoading = false;
   const loadPendingClaims = async () => {
     const target = document.querySelector("#market-pending-claims");
-    if (!pendingClaimsCard || !target) return;
+    if (!pendingClaimsCard || !target || pendingClaimsLoading) return;
+    pendingClaimsLoading = true;
+    if (pendingClaimsRetry) pendingClaimsRetry.disabled = true;
     try {
       const response = await fetch(pendingClaimsCard.dataset.pendingClaimsUrl, {
         headers: { "Accept": "application/json" },
+        signal: AbortSignal.timeout(15000),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Pending claims are unavailable.");
+      if (typeof data.html !== "string" || !data.verification) throw new Error();
       target.innerHTML = data.html;
-    } catch (error) {
+      if (pendingClaimsRetry) {
+        pendingClaimsRetry.hidden = data.verification.state !== "unavailable" && !data.verification.stale;
+      }
+    } catch (_) {
       target.replaceChildren();
       const message = document.createElement("p");
       message.className = "warning";
-      message.textContent = `${error.message} No claim was changed.`;
+      message.textContent = "Couldn’t verify waiver claims. Check again for the latest results.";
       target.append(message);
+      if (pendingClaimsRetry) pendingClaimsRetry.hidden = false;
+    } finally {
+      pendingClaimsLoading = false;
+      if (pendingClaimsRetry) pendingClaimsRetry.disabled = false;
     }
   };
+  pendingClaimsRetry?.addEventListener("click", loadPendingClaims);
   const moveBuilder = document.querySelector("#move-builder");
   const useDefenseSuggestion = (button) => {
     const radio = [...document.querySelectorAll('input[name="add_id"]')].find((input) => input.value === button.dataset.streamPick);

@@ -17,15 +17,21 @@
   {% set active_tool = 'scores' %}{% include '_league_header.html' %}
   <main class="gameday-shell" id="main-content">
     <div class="gameday-toolbar">
-      <div><p class="eyebrow">GAME DAY</p><h1>{{ 'League scoreboard' if score_view == 'all' else 'Matchup timeline' if score_view == 'timeline' else 'Classic matchup' }}</h1><nav class="score-view-switch" aria-label="Score view"><a class="{{ 'active' if score_view == 'timeline' else '' }}" {% if score_view == 'timeline' %}aria-current="page"{% endif %} href="/scores?league={{ league.id }}&amp;week={{ week }}&amp;view=timeline{% if viewed_matchup is not none %}&amp;matchup={{ viewed_matchup }}{% endif %}">Timeline</a><a class="{{ 'active' if score_view == 'matchup' else '' }}" {% if score_view == 'matchup' %}aria-current="page"{% endif %} href="/scores?league={{ league.id }}&amp;week={{ week }}&amp;view=matchup{% if viewed_matchup is not none %}&amp;matchup={{ viewed_matchup }}{% endif %}">Classic matchup</a><a class="{{ 'active' if score_view == 'all' else '' }}" href="/scores?league={{ league.id }}&amp;week={{ week }}&amp;view=all">League scores</a><a href="/scores?league={{ league.id }}&amp;view=multi">Multi-league</a></nav></div>
+      <div><p class="eyebrow">GAME DAY</p><h1>{{ 'League scoreboard' if score_view == 'all' else 'Matchup timeline' if score_view == 'timeline' else 'Classic matchup' }}</h1>{% include '_score_views.html' %}</div>
       <form class="week-picker score-filters" method="get" action="/scores">
         <input type="hidden" name="league" value="{{ league.id }}">
         <input type="hidden" name="view" value="{{ score_view }}">
+        {% if week and viewed_matchup is not none and score_view == 'all' %}<input type="hidden" name="matchup" value="{{ viewed_matchup }}">{% endif %}
+        {% if week %}<input type="hidden" name="matchup_week" value="{{ week }}">{% endif %}
         <label>View week<select name="week" id="score-week">{% for item in weeks %}<option value="{{ item }}" {% if item == week %}selected{% endif %}>Week {{ item }}{% if item == current_week %} · Current{% endif %}</option>{% endfor %}</select></label>
         {% if live and score_view != 'all' %}<label>Matchup<select id="matchup-picker" name="matchup"><option value="">My matchup</option>{% for game in live.matchups %}<option value="{{ loop.index0 }}" {% if viewed_matchup == loop.index0 %}selected{% endif %}>{% for team in game.franchises %}{{ franchise_names.get(team.franchise_id, 'Team ' ~ team.franchise_id) }}{{ ' vs ' if not loop.last }}{% endfor %}</option>{% endfor %}</select></label>{% endif %}<button type="submit">View</button>
       </form>
     </div>
+    {% if week and current_week and week != current_week %}
+    <p class="score-current-week"><a href="/scores?league={{ league.id }}&amp;week={{ current_week }}&amp;view={{ score_view }}">Back to current Week {{ current_week }} →</a></p>
+    {% endif %}
     {% if error %}<div class="error" role="alert">{{ error }}{% include '_error_reference.html' %}</div>{% endif %}
+    {% if score_verification %}<p class="data-note">Week {{ week }} scores. {% with verification=score_verification %}{% include '_feed_verification.html' %}{% endwith %}</p>{% endif %}
     {% if score_view == 'all' and live %}<section class="league-scoreboard" aria-labelledby="league-scoreboard-heading"><div class="arena-strip"><span>WEEK {{ week }}</span><strong id="league-scoreboard-heading">ALL LEAGUE SCORES</strong><span>MFL LIVE SCORING</span></div><div class="league-score-grid">{% for matchup in live.matchups %}<article class="league-score-game">{% for team in matchup.franchises %}<div class="{{ 'winning' if team.score == (matchup.franchises|map(attribute='score')|max) and matchup.franchises|length > 1 else '' }}"><span>{{ franchise_names.get(team.franchise_id, 'Franchise ' ~ team.franchise_id) }}</span><strong>{{ '%.2f'|format(team.score) }}</strong><small>{{ team.players_currently_playing }} playing · {{ team.players_yet_to_play }} left</small></div>{% endfor %}<a href="/scores?league={{ league.id }}&week={{ week }}&matchup={{ loop.index0 }}&view={{ 'matchup' if score_view == 'matchup' else 'timeline' }}">View matchup →</a></article>{% endfor %}</div><footer class="scoring-attribution">Official MFL league scoring.<span id="refresh-status">{% if refresh_seconds %}Live · updates in <b id="refresh-countdown">{{ refresh_seconds }}</b>s{% else %}Auto-updates paused · no NFL game confirmed live.{% endif %}</span><a href="/scores?league={{ league.id }}&week={{ week }}&view=all">Refresh now</a></footer></section>{% endif %}
     {% if head_to_head and score_view != 'all' %}
     <section class="matchup-arena" aria-label="Week {{ week }} matchup">
@@ -69,7 +75,7 @@
         <p class="timeline-disclosure">Scoring events stay in this feed instead of crowding the kickoff timeline. Live player totals use the supported stat line; final totals switch to authoritative MFL scoring.</p>
       </section>
       {% else %}
-      <div class="matchup-section-heading"><h2>Starters</h2><div>{% if week > 1 %}<a href="/scores?league={{ league.id }}&week={{ week - 1 }}" aria-label="Previous week">‹</a>{% endif %}<span>Week {{ week }}</span>{% if week < 18 %}<a href="/scores?league={{ league.id }}&week={{ week + 1 }}" aria-label="Next week">›</a>{% endif %}</div></div>
+      <div class="matchup-section-heading"><h2>Starters</h2><div>{% if week > 1 %}<a href="/scores?league={{ league.id }}&amp;week={{ week - 1 }}&amp;view={{ score_view }}" aria-label="Previous week">‹</a>{% endif %}<span>Week {{ week }}</span>{% if week < 18 %}<a href="/scores?league={{ league.id }}&amp;week={{ week + 1 }}&amp;view={{ score_view }}" aria-label="Next week">›</a>{% endif %}</div></div>
       <div class="paired-boxscore">{% set paired_rows = head_to_head.rows() %}{% include '_matchup_rows.html' %}</div>
       {% if not head_to_head.rows() %}<p class="empty">MFL has not published starter scoring for this matchup yet.</p>{% endif %}
       <details class="matchup-bench"><summary>Bench players</summary>{% set paired_rows = head_to_head.rows(false) %}{% include '_matchup_rows.html' %}</details>

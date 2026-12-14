@@ -21,6 +21,10 @@
     current:row.dataset.current === 'true', fixed:row.dataset.fixed === 'true',
     locked:row.dataset.gameLocked === 'true',
   })), specs, rules, form.dataset.savedVisible === 'true');
+  if (form.dataset.draftStarters && !draft.apply(JSON.parse(form.dataset.draftStarters))) {
+    document.querySelector('#studio-draft-notice').textContent =
+      'The previous selections no longer fit this lineup. Check your starters and review again.';
+  }
   const mobile = window.matchMedia('(max-width:760px)');
   const slots = $('#studio-slots'), instruction = $('#studio-instruction'), picker = $('#studio-picker');
   let activeSlot = null, filter = 'all', mobileView = 'starters', pickerOrigin = null;

@@ -1,0 +1,75 @@
+{% macro review_action(kind, item_id, action, text) %}
+<form method="post" action="/transactions/pending/preview">
+  <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+  <input type="hidden" name="league" value="{{ league.id }}">
+  <input type="hidden" name="kind" value="{{ kind }}">
+  <input type="hidden" name="item_id" value="{{ item_id }}">
+  <input type="hidden" name="action" value="{{ action }}">
+  <button class="{{ 'confirm-action' if action == 'accept' else 'danger-action' }}" type="submit">{{ text }}</button>
+</form>
+{% endmacro %}
+{% set waivers_current = waiver_verification.state != 'unavailable' and not waiver_verification.stale %}
+{% set trades_current = trade_verification.state != 'unavailable' and not trade_verification.stale %}
+<div class="pending-summary">
+  <article><small>Waiver claims</small><strong>{{ claims|length if waivers_current else '—' }}</strong></article>
+  <article><small>Trade offers</small><strong>{{ trade_rows|length if trades_current else '—' }}</strong></article>
+</div>
+<section class="tool-card" id="queue-waivers">
+  <div class="tool-heading">
+    <div><span class="card-kicker">MFL · AUTHORITATIVE</span><h2>Your unprocessed waiver claims</h2></div>
+    <a href="/moves?league={{ league.id }}">Open free agents →</a>
+  </div>
+  {% with verification = waiver_verification %}{% include '_pending_report_status.html' %}{% endwith %}
+  {% if not waivers_current %}
+    <a class="secondary-action" href="/transactions?league={{ league.id }}&amp;view=pending&amp;check=waivers#queue-waivers">Recheck waiver claims</a>
+  {% endif %}
+  {% if claims %}
+  <ol class="operation-list pending-claim-list">
+    {% for claim in claims %}
+    <li class="pending pending-action-row">
+      <span class="status-dot" aria-hidden="true"></span>
+      <div>
+        <strong>{% if claim.adds %}Claim {% for id in claim.adds %}{{ catalog[id].name if id in catalog else 'Player ' ~ id }}{{ ', ' if not loop.last }}{% endfor %}{% else %}Pending waiver claim{% endif %}</strong>
+        <p>{% if claim.drops %}Drop {% for id in claim.drops %}{{ catalog[id].name if id in catalog else 'Player ' ~ id }}{{ ', ' if not loop.last }}{% endfor %}{% else %}No drop player supplied by MFL{% endif %}</p>
+        <small>{% if claim.round is not none %}Round {{ claim.round }}{% else %}Round not supplied{% endif %}{% if claim.order is not none %} · Priority {{ claim.order }}{% endif %}{% if claim.bid is not none %} · {{ claim.bid }} FAAB{% endif %}</small>
+      </div>
+      {% if waivers_current %}{{ review_action('waiver', claim.id, 'revoke', 'Withdraw claim') }}{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% elif waivers_current %}
+    <p class="empty-state">No pending waiver claims at the last MFL check.</p>
+  {% endif %}
+</section>
+<section class="tool-card" id="queue-trades">
+  <div class="tool-heading">
+    <div><span class="card-kicker">MFL · AUTHORITATIVE</span><h2>Pending trade offers</h2></div>
+    <a href="/trades?league={{ league.id }}">Open Trade Center →</a>
+  </div>
+  {% with verification = trade_verification %}{% include '_pending_report_status.html' %}{% endwith %}
+  {% if not trades_current %}
+    <a class="secondary-action" href="/transactions?league={{ league.id }}&amp;view=pending&amp;check=trades#queue-trades">Recheck trade offers</a>
+  {% endif %}
+  {% if trade_rows %}
+  <ol class="operation-list pending-trade-list">
+    {% for row in trade_rows %}
+    <li class="pending pending-action-row">
+      <span class="status-dot" aria-hidden="true"></span>
+      <div>
+        <strong>{{ 'Outgoing offer to' if row.outgoing else 'Incoming offer from' }} {{ row.partner_name }}</strong>
+        <p>{% if row.outgoing %}You send {{ row.give_labels|join(', ') or 'nothing listed' }} · You receive {{ row.receive_labels|join(', ') or 'nothing listed' }}{% else %}They send {{ row.give_labels|join(', ') or 'nothing listed' }} · You send {{ row.receive_labels|join(', ') or 'nothing listed' }}{% endif %}</p>
+        <small>Trade {{ row.trade.id }}{% if row.trade.expires %} · Expires {{ activity_time(row.trade.expires) }}{% endif %}</small>
+      </div>
+      {% if trades_current %}
+      <div class="pending-row-actions">
+        {% if row.outgoing %}{{ review_action('trade', row.trade.id, 'revoke', 'Withdraw offer') }}
+        {% else %}{{ review_action('trade', row.trade.id, 'accept', 'Review accept') }}{{ review_action('trade', row.trade.id, 'reject', 'Review reject') }}{% endif %}
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% elif trades_current %}
+    <p class="empty-state">No pending trade offers at the last MFL check.</p>
+  {% endif %}
+</section>

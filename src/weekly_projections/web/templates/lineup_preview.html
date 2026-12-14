@@ -27,7 +27,7 @@
       <div class="lineup-total"><span>Current projection <strong>{{ '%.1f'|format(preview.current_projection) }}</strong></span><span>New projection <strong>{{ '%.1f'|format(preview.projected_total) }}</strong></span><span>Change <strong class="{% if preview.projected_total > preview.current_projection %}positive{% endif %}">{% if preview.projected_total > preview.current_projection %}+{% endif %}{{ '%.1f'|format(preview.projected_total - preview.current_projection) }}</strong></span></div>
       <section class="final-starters"><p class="eyebrow muted">FINAL STARTERS</p><div>{% for player in preview.starters %}<span><b>{{ player.position }}</b> {{ player.name }}</span>{% endfor %}</div></section>
       <div class="warning"><strong>This changes your MFL starting lineup.</strong><span>MFL applies kickoff locks and all league lineup rules when you submit.</span></div>
-      <div class="review-actions"><a class="secondary-action" href="/lineup?league={{ league.id }}&week={{ preview.week }}">Go back</a><form method="post" action="/lineup/submit/{{ pending_id }}"><input type="hidden" name="csrf_token" value="{{ session.csrf_token }}"><button class="confirm-button" type="submit">Confirm lineup on MFL <span>→</span></button></form></div>
+      <div class="review-actions"><a class="secondary-action" href="/lineup?league={{ league.id }}&amp;week={{ preview.week }}&amp;view={{ preview.editor_view }}&amp;draft={{ pending_id }}">Edit draft</a><form method="post" action="/lineup/submit/{{ pending_id }}"><input type="hidden" name="csrf_token" value="{{ session.csrf_token }}"><button class="confirm-button" type="submit">Confirm lineup on MFL <span>→</span></button></form></div>
     {% endif %}
   </main>
 </body>

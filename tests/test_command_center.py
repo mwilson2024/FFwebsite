@@ -48,6 +48,8 @@ def _session(monkeypatch):
     lineup = _lineup()
     monkeypatch.setattr(web, "_load_insights", lambda *args, **kwargs: {
         "week": 3,
+        "lineup_verification": {"state": "checked", "checked_at": 120, "stale": False},
+        "injury_verification": {"state": "checked", "checked_at": 100, "stale": False},
         "lineup": lineup,
         "settings": MFLLineupSettings(2, (MFLLineupRule("QB", 1, 2),)),
         "actions": ({
@@ -113,8 +115,12 @@ def test_command_center_core_reuses_the_complete_card_for_brief_revisits(monkeyp
         return original(*args, **kwargs)
 
     monkeypatch.setattr(web, "_load_insights", counted)
-    assert client.get("/api/command-center/league").status_code == 200
-    assert client.get("/api/command-center/league").status_code == 200
+    first = client.get("/api/command-center/league").json()
+    web.sessions["command"].pending_lineups["new"] = web.LineupPreview("league", "0001", 3, (), (), 0, 0)
+    second = client.get("/api/command-center/league").json()
+    assert first["local_reviews"] == 0 and second["local_reviews"] == 1
+    assert first["reports"]["lineup"]["state"] == "checked"
+    assert second["reports"]["lineup"] == {"state": "cached", "checked_at": 120, "stale": False}
     assert calls["insights"] == 1
 
 
@@ -126,6 +132,26 @@ def test_command_center_queue_loads_after_core_and_splits_trade_direction(monkey
     assert data["outgoing_trades"] == 1
     assert data["pending_total"] == 3
     assert data["errors"] == []
+
+
+def test_partial_queue_keeps_verified_counts_and_never_reports_a_false_zero(monkeypatch):
+    client = _session(monkeypatch)
+
+    def offline(self):
+        raise web.MFLApiError("unavailable")
+
+    monkeypatch.setattr(CommandClient, "pending_waivers", offline)
+    row = client.get("/api/command-center/league/queue").json()
+    assert row["pending_total"] is None and row["waiver_claims"] is None
+    assert row["incoming_trades"] == 1 and row["outgoing_trades"] == 1
+    assert row["reports"]["waivers"]["state"] == "unavailable"
+    assert row["reports"]["trades"]["state"] == "checked"
+    session = web.sessions["command"]
+    session.read_cache["2026:league:report:pending-waivers"] = (web.time.monotonic() - 1, ())
+    session.provider_cooldowns["league"] = web.time.monotonic() + 60
+    stale = client.get("/api/command-center/league/queue").json()
+    assert stale["reports"]["waivers"]["stale"] and stale["waiver_claims"] is None
+    assert stale["reports"]["trades"]["state"] == "cached"
 
 
 def test_command_center_batch_returns_core_and_queue_snapshots(monkeypatch):
@@ -146,6 +172,7 @@ def test_command_center_injury_roundup_is_batched_and_read_only(monkeypatch):
     assert data["leagues"] == [{
         "league_id": "league", "league_name": "Test League", "week": 3,
         "injuries": [], "updated_at": data["leagues"][0]["updated_at"],
+        "verification": {"state": "checked", "checked_at": 100, "stale": False},
         "links": {
             "lineup": "/lineup?league=league&week=3",
             "moves": "/moves?league=league",
@@ -182,7 +209,7 @@ def test_command_center_client_renders_both_live_team_panels():
     assert ".chance-change.is-up" in styles and ".chance-change.is-down" in styles
     assert "/static/command-center-live.css?v=3" in template
     assert "/static/command-center-polish.css?v=20261208-responsive-review" in template
-    assert "/static/command-center.js?v=20261027-injury-roundup" in template
+    assert "/static/command-center.js?v=20261214-verification" in template
     assert "Tuesday starter injury roundup" in template
     assert "fetch('/api/command-center/injuries'" in script
     assert 'data-command-overview-filter="action"' in template

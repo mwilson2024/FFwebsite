@@ -10,22 +10,19 @@
   <link rel="stylesheet" href="/static/multi-scores.css?v=1">
   <link rel="stylesheet" href="/static/multi-scores-follow.css?v=1">
   <link rel="stylesheet" href="/static/lions.css?v=1">
-  <script src="/static/multi-scores.js?v=2" defer></script>
+  <script src="/static/multi-scores.js?v=20261214-week" defer></script>
   {% include '_theme_assets.html' %}
 </head>
 <body class="gameday-page">
   {% set active_tool = 'scores' %}{% include '_league_header.html' %}
-  <main class="multi-score-shell" id="main-content" data-multi-score-board data-score-season="{{ session.year }}">
+  <main class="multi-score-shell" id="main-content" data-multi-score-board data-score-season="{{ session.year }}" data-score-week="{{ week or '' }}">
     <section class="multi-score-hero">
       <div>
         <p class="eyebrow">EVERY LEAGUE · LIVE TOGETHER</p>
-        <h1>Multi-league live scores</h1>
+        <h1>Multi-league live scores{% if week %} · Week {{ week }}{% endif %}</h1>
+        {% if week %}<a href="/scores?league={{ league.id }}&amp;view=multi">View current week</a>{% endif %}
         <p>Track your matchups—or every matchup—from all connected leagues in one window.</p>
-        <nav class="score-view-switch" aria-label="Score view">
-          <a href="/scores?league={{ league.id }}">Matchup</a>
-          <a href="/scores?league={{ league.id }}&amp;view=all">League scores</a>
-          <a class="active" href="/scores?league={{ league.id }}&amp;view=multi">Multi-league</a>
-        </nav>
+        {% include '_score_views.html' %}
       </div>
       <div class="multi-score-live-status" aria-live="polite">
         <strong id="multi-live-count">—</strong>

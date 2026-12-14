@@ -27,6 +27,7 @@
           <label>Week<select name="week" id="lineup-week">{% for number in range(1,19) %}<option value="{{ number }}" {% if number == week %}selected{% endif %}>Week {{ number }}</option>{% endfor %}</select></label><button type="submit" class="secondary-button">View week</button>
         </form>
         <form method="post" action="/lineup/sync" class="lineup-sync-form">
+          {% if editing_review %}<input type="hidden" name="draft" value="{{ editing_review }}">{% endif %}
           <input type="hidden" name="view" value="classic">
           <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
           <input type="hidden" name="league" value="{{ league.id }}">
@@ -40,11 +41,15 @@
     {% if lineup_synced %}<div class="success" role="status">Week {{ week }} was refreshed directly from MFL.</div>{% endif %}
     {% if emergency_message %}<div class="success" role="status">Emergency lineup protection is now {{ 'on for this league' if emergency_message == 'enabled' else 'off for this league' }}.</div>{% endif %}
     {% include '_lineup_protection_prompt.html' %}
+    {% if draft_notice %}<p class="connection-notice" role="status">{{ draft_notice }}</p>{% endif %}
     {% if recommendation and settings %}
+    {% if lineup_verification %}<p class="lineup-sync-note">Roster for Week {{ week }}. {% with verification=lineup_verification %}{% include '_feed_verification.html' %}{% endwith %}</p>{% endif %}
     <form method="post" action="/lineup/preview" id="lineup-form" data-starter-count="{{ settings.starter_count }}" data-slot-specs='{{ slot_specs|tojson }}' data-saved-visible="{{ 'true' if lineup_visible else 'false' }}">
       <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
       <input type="hidden" name="league_id" value="{{ league.id }}">
       <input type="hidden" name="week" value="{{ week }}">
+      <input type="hidden" name="editor_view" value="classic">
+      {% if editing_review %}<input type="hidden" name="editing_review" value="{{ editing_review }}">{% endif %}
       {% if emergency_plan %}
       <section class="emergency-lineup-plan" role="alert" aria-labelledby="emergency-lineup-plan-title">
         <div><span class="card-kicker">KICKOFF WITHIN 60 MINUTES</span><h2 id="emergency-lineup-plan-title">An unavailable starter has a legal replacement</h2><p>Apply the suggested rescue to your local draft, then review it normally. {% if emergency_auto_enabled %}If the player is still Out/Inactive at five minutes, the saved safeguard can submit this narrow replacement automatically.{% endif %}</p></div>
@@ -81,6 +86,7 @@
           <h3 class="roster-section-title" data-roster-target="{{ group }}">{{ 'Starters' if group == 'starters' else 'Bench / Reserve' }}</h3>
           <div class="editor-player-list" data-roster-section="{{ group }}">
             {% for item in recommendation.players|sort(attribute='player.position') if item.currently_starting == (group == 'starters') %}
+            {% set active_starter = (item.player.id in draft_starters) if draft_starters is defined and draft_starters is not none else item.currently_starting %}
             <article class="editor-player {% if item.locked %}player-locked{% endif %}" data-lineup-player data-position="{{ item.player.position|upper }}" draggable="{{ 'false' if item.locked or item.roster_status in ['IR','TS'] else 'true' }}" data-current="{{ 'true' if item.currently_starting else 'false' }}" data-recommended="{{ 'true' if item.recommended_start else 'false' }}" data-emergency="{{ 'true' if emergency_plan and item.player.id in emergency_plan.starter_ids else 'false' }}" data-projection="{{ item.projection if item.projection is not none else '' }}">
               <div class="roster-position"><button type="button" class="drag-handle" aria-label="Drag {{ item.player.name }}" {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>⠿</button><span data-slot-label>{{ current_slots.get(item.player.id, 'BN') if item.currently_starting else 'BN' }}</span></div>
               <div class="editor-player-info">
@@ -93,7 +99,7 @@
               <div class="editor-player-projection"><strong>{% if item.projection is not none %}{{ '%.1f'|format(item.projection) }}{% else %}—{% endif %}</strong><small class="player-performance-strip"><span>YTD {% if ytd_scores.get(item.player.id) is not none %}{{ '%.1f'|format(ytd_scores[item.player.id]) }}{% else %}—{% endif %}</span><span>AVG {% if avg_scores.get(item.player.id) is not none %}{{ '%.1f'|format(avg_scores[item.player.id]) }}{% else %}—{% endif %}</span><span>MED{% if median_window %}{{ median_window }}{% endif %} {% if median_scores.get(item.player.id) is not none %}{{ '%.1f'|format(median_scores[item.player.id]) }}{% else %}—{% endif %}</span></small>{% if espn_ranks.get(item.player.id) is not none or ml_projections.get(item.player.id) is not none %}<small class="projection-reference-line">{% if espn_ranks.get(item.player.id) is not none %}ESPN #{{ '%.1f'|format(espn_ranks[item.player.id]) }}{% endif %}{% if espn_ranks.get(item.player.id) is not none and ml_projections.get(item.player.id) is not none %} · {% endif %}{% if ml_projections.get(item.player.id) is not none %}ML {{ '%.1f'|format(ml_projections[item.player.id]) }}{% endif %}</small>{% endif %}</div>
               <div class="roster-score">{% if item.locked and item.player.id in player_scores %}{{ '%.2f'|format(player_scores[item.player.id]) }}{% else %}—{% endif %}</div>
               <div class="editor-player-control">
-                <input hidden type="checkbox" name="starter_ids" value="{{ item.player.id }}" aria-label="Start {{ item.player.name }}" {% if item.currently_starting %}checked{% endif %} {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>
+                <input hidden type="checkbox" name="starter_ids" value="{{ item.player.id }}" aria-label="Start {{ item.player.name }}" {% if active_starter %}checked{% endif %} {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>
                 <details class="player-actions"><summary aria-label="Actions for {{ item.player.name }}">⋯</summary><div class="player-action-menu">
                   <button type="button" data-move-to="starters" {% if item.locked or item.roster_status in ['IR','TS'] or item.currently_starting %}disabled{% endif %}>Move to starters</button>
                   <button type="button" data-move-to="bench" {% if item.locked or item.roster_status in ['IR','TS'] or not item.currently_starting %}disabled{% endif %}>Move to bench</button>

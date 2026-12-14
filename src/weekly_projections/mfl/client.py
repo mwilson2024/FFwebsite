@@ -379,6 +379,7 @@ class AddDropPreview:
     bid: int | None = None
     round: int | None = None
     replace_existing: bool = False
+    week: int | None = None
 
 
 def _iter_key(value: Any, wanted: str) -> Iterator[Any]:
