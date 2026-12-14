@@ -804,7 +804,7 @@ def test_rosters_tab_shows_every_member_and_groups_roster_tools(monkeypatch) -> 
     assert "My Franchise" in response.text and "Division Rival" in response.text
     assert "Rival Quarterback" in response.text and "Lions Defense" in response.text
     assert 'id="roster-player-search"' not in response.text
-    assert 'aria-current="page"><strong>Rosters</strong>' in response.text
+    assert 'aria-current="page"><strong>Teams</strong>' in response.text
     assert "Market" in response.text and "Watchlist" in response.text
     top_nav = response.text.split('<nav class="section-nav"', 1)[1].split("</nav>", 1)[0]
     assert ">Players<" in top_nav and ">Rosters<" not in top_nav and ">Trades<" not in top_nav
@@ -1065,7 +1065,7 @@ def test_watchlist_toggle_and_player_compare_use_league_scored_board(monkeypatch
         client.player_avg_scores = {"101": 15.5, "102": 11.0}
         client.player_median_scores = {"101": 15.0, "102": 10.0}
         client.opponent_strength = {"101": {"opponent": "MIN", "position": "RB", "rank": 4, "label": "Favorable"}}
-        return 2, [], [first, second], ProjectionBlend({}, {}, {}, 0), set()
+        return kwargs.get("requested_week", 2), [], [first, second], ProjectionBlend({}, {}, {}, 0), set()
 
     monkeypatch.setattr(web_app, "_client", lambda *args: fake)
     monkeypatch.setattr(web_app, "_load_player_board", board)
@@ -1089,6 +1089,41 @@ def test_watchlist_toggle_and_player_compare_use_league_scored_board(monkeypatch
     assert "PICKUP COMPARISON" in compared.text
     assert "projects 3.5 points above" in compared.text
     assert "Search your roster" in compared.text
+    from bs4 import BeautifulSoup
+    from urllib.parse import parse_qs, urlsplit
+
+    mine = BeautifulSoup(client.get("/compare?league=88881&week=1&p2=102").text, "html.parser")
+    assert mine.select_one('[name="p1"]')["value"] == ""
+    assert mine.select_one('[name="p2"]')["value"] == "102"
+    pair = client.get("/compare?league=88881&week=1&p1=101&p2=102")
+    link = BeautifulSoup(pair.text, "html.parser").select_one("a.what-if")
+    assert parse_qs(urlsplit(link["href"]).query) == {
+        "league": ["88881"], "week": ["1"], "kind": ["waiver"],
+        "current_player": ["102"], "proposed_player": ["101"],
+    }
+
+
+def test_what_if_uses_league_postseason_weeks() -> None:
+    from weekly_projections.decision_simulator import simulate_decision
+
+    result = simulate_decision(
+        kind="start-sit", current=MFLPlayer("1", "First", "RB", "DET"),
+        proposed=MFLPlayer("2", "Second", "RB", "GB"), projections={"1": 5, "2": 8},
+        recent_scores={}, schedule={}, current_week=12, regular_end=13, season_end=16,
+    )
+    assert result.rest_of_season_delta == 6
+    assert [line.split(":")[0] for line in result.playoff_consequences] == [
+        "Week 14", "Week 15", "Week 16",
+    ]
+
+
+def test_scoring_descriptions_preserve_unrecognized_mfl_codes() -> None:
+    groups = web_app._scoring_rule_groups({
+        "positionRules": {"positions": "QB", "rule": [{"event": "PY"}, {"event": "XYZ"}]},
+    })
+    first, second = groups[0]["rules"]
+    assert first["description"] == "Passing yards"
+    assert second["event"] == "XYZ" and second["description"] == ""
 
 
 def test_database_status_reports_local_storage_without_database_url(monkeypatch) -> None:
@@ -2813,8 +2848,13 @@ def test_league_hq_renders_intelligence_and_tracks_session_side_bets(monkeypatch
     assert "Waiver wire intelligence" not in response.text
     assert "/static/league.css?v=20261208-compact-standings2" in response.text
     assert "What if the initial lineup stayed unchanged?" in response.text
-    assert "/static/interface.js?v=20261214-pass2" in response.text
+    assert "/static/interface.js?v=20261214-pass3" in response.text
     assert 'class="bracket-round bracket-round-3"' in response.text
+    assert 'view=overview#standings' in response.text
+    assert response.text.index('id="standings"') < response.text.index('id="playoffs"')
+    assert 'aria-label="Playoff rounds"' in response.text
+    for number in range(1, 4):
+        assert f'data-round="{number}"' in response.text
     assert "Championship" in response.text
     assert "Projected advancement" in response.text
     assert "Week 1 results" in response.text
@@ -3266,6 +3306,11 @@ def test_live_scores_page_renders_mfl_matchup(monkeypatch) -> None:
     assert 'aria-label="Collapse matchup score"' in timeline.text
     from bs4 import BeautifulSoup
     timeline_markup = BeautifulSoup(timeline.text, 'html.parser')
+    assert 'id="win-history"' in response.text
+    for selector in ("#win-history", "#scoreboard", "[data-score-refresh]", "[data-jump-kickoff]",
+                     'a[href="#scoreboard"]'):
+        assert timeline_markup.select_one(selector), selector
+    assert not timeline_markup.select_one(".broadcast-beta")
     bench = timeline_markup.select_one('#timeline-bench')
     assert bench is not None and not bench.has_attr('open')
     assert {row['data-bench-player'] for row in bench.select('[data-bench-player]')} == {'bench-own', 'bench-other'}

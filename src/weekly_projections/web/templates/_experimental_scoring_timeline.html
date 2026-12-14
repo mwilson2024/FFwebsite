@@ -1,8 +1,9 @@
 <section class="experimental-score-timeline" aria-labelledby="experimental-timeline-title">
   <header class="experimental-timeline-heading">
-    <div><p class="eyebrow">MATCHUP PULSE <span class="broadcast-beta">LAB</span></p><h2 id="experimental-timeline-title">Your week. In motion.</h2></div>
+    <div><p class="eyebrow">MATCHUP PULSE</p><h2 id="experimental-timeline-title">Your week. In motion.</h2></div>
     <p><b>{{ experimental_timeline.scheduled_players }} / {{ experimental_timeline.starter_count }}</b><span>starters on the timeline</span></p>
   </header>
+  <a class="score-return" href="#scoreboard">↑ Back to scoreboard</a>
   {% if experimental_timeline.windows %}
   <p class="experimental-timeline-help">Follow the matchup from first kickoff to the final whistle. Select a player to explore their stat line.</p>
   <div class="timeline-team-legend" aria-label="Fantasy team timeline lanes">
@@ -18,7 +19,7 @@
     <div class="starter-timeline-canvas">
       <div class="timeline-window-grid">
         {% for window in experimental_timeline.windows %}
-        <section class="timeline-game-window slots-{{ window.layout_slots }}"{% if loop.index0 == experimental_timeline.focus_index %} data-timeline-focus{% endif %} aria-label="{{ window.label }}, {{ window.time_label }}">
+        <section class="timeline-game-window slots-{{ window.layout_slots }}"{% if loop.index0 == experimental_timeline.focus_index %} data-timeline-focus id="current-kickoff" tabindex="-1"{% endif %} aria-label="{{ window.label }}, {{ window.time_label }}">
           <span class="broadcast-window-index" aria-hidden="true">{{ '%02d'|format(loop.index) }}</span>
           {% for players in window.teams %}{% set team_index = loop.index0 %}
           <div class="window-team {{ 'top' if loop.first else 'bottom' }}">

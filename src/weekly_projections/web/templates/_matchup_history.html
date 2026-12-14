@@ -1,0 +1,28 @@
+      {% if gameday_timeline is defined %}<section class="score-timeline" id="win-history" tabindex="-1" aria-labelledby="score-timeline-title">
+        <div class="score-timeline-heading"><div><p class="eyebrow">WEEK-LONG MATCHUP HISTORY</p><h2 id="score-timeline-title">Game odds &amp; opponent lineup moves</h2></div><span>{{ gameday_timeline.probability|length }} odds observations</span></div>
+        {% if gameday_timeline.probability %}
+        <div class="odds-summary" aria-label="Opening and current matchup odds"><article><span>Opening</span><strong>{{ '%.2f'|format(gameday_timeline.opening.left) }}%</strong><small>{{ gameday_timeline.left_name }}</small></article><article><span>{{ gameday_timeline.end_label|title }}</span><strong>{{ '%.2f'|format(gameday_timeline.latest.left) }}%</strong><small>{{ gameday_timeline.left_name }}</small></article><article><span>Week swing</span><strong>{{ '%+.2f'|format(gameday_timeline.left_swing) }}</strong><small>percentage points</small></article></div>
+        <div class="win-chart week-odds-chart" role="img" aria-label="Week-long win probability area chart from opening to {{ gameday_timeline.end_label|lower }}: {{ gameday_timeline.left_name }} {{ '%.2f'|format(gameday_timeline.latest.left) }} percent, {{ gameday_timeline.right_name }} {{ '%.2f'|format(gameday_timeline.latest.right) }} percent. The 50 percent line represents even odds.">
+          <div class="odds-legend"><span class="team-one"><i></i><strong>{{ gameday_timeline.left_name }}</strong> {{ '%.2f'|format(gameday_timeline.latest.left) }}%</span><span class="team-two"><i></i><strong>{{ gameday_timeline.right_name }}</strong> {{ '%.2f'|format(gameday_timeline.latest.right) }}%</span></div>
+          <div class="odds-plot">
+            <svg viewBox="0 0 720 180" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="win-probability-line" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="720" y2="0"><stop class="odds-line-start" offset="0%"/><stop class="odds-line-end" offset="100%"/></linearGradient>
+                <linearGradient id="win-probability-fill" x1="0" y1="0" x2="1" y2="1"><stop class="odds-fill-start" offset="0%" stop-opacity=".42"/><stop class="odds-fill-end" offset="100%" stop-opacity=".06"/></linearGradient>
+              </defs>
+              <g class="odds-grid"><line x1="0" y1="0" x2="720" y2="0"/><line x1="0" y1="45" x2="720" y2="45"/><line class="midline" x1="0" y1="90" x2="720" y2="90"/><line x1="0" y1="135" x2="720" y2="135"/><line x1="0" y1="180" x2="720" y2="180"/></g>
+              <g class="odds-boundaries"><line x1="1" y1="0" x2="1" y2="180"/><line x1="719" y1="0" x2="719" y2="180"/></g>
+              <polygon class="odds-area" points="0,180 {{ gameday_timeline.chart_points }} {{ gameday_timeline.chart_end_x }},180"/>
+              <polyline class="odds-left" points="{{ gameday_timeline.chart_points }}"/>
+              {% for marker in gameday_timeline.chart_markers %}<circle class="odds-left observation-point{% if loop.first %} opening-point{% endif %}{% if loop.last %} latest-point{% endif %}" cx="{{ marker.x }}" cy="{{ marker.y }}" r="{{ 6 if loop.last else 3 }}"><title>{{ marker.time }} · {{ '%.2f'|format(marker.value) }}%</title></circle>{% endfor %}
+            </svg>
+            <div class="odds-scale" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+          </div>
+          <div class="odds-time-ticks" aria-hidden="true">{% for tick in gameday_timeline.time_ticks %}<time style="--tick-position:{{ tick.x }}%">{{ tick.label }}</time>{% endfor %}</div>
+          <div class="chart-axis"><span><b>BEGINNING</b>{{ gameday_timeline.opening.time }}</span><span class="chart-midpoint">{{ '%.0f'|format(gameday_timeline.progress_percent) }}% OF MATCHUP COMPLETE · 50% EVEN</span><span>{% if gameday_timeline.end_label == 'FINAL' %}<b>END</b>{{ gameday_timeline.latest.time }}{% else %}<b>MATCHUP END</b>All starters final{% endif %}</span></div>
+        </div>
+        {% else %}<p class="empty">Week-long odds need complete starter projections. Fantasy HQ will begin the chart as soon as an estimate is available.</p>{% endif %}
+        <section class="opponent-lineup-history" aria-labelledby="opponent-lineup-title"><div class="opponent-lineup-heading"><div><p class="eyebrow">OBSERVED MFL LINEUP</p><h3 id="opponent-lineup-title">{{ gameday_timeline.opponent_name }} lineup timeline</h3></div><span>{{ gameday_timeline.lineup_observations }} observations</span></div><ol class="lineup-event-list">{% for event in gameday_timeline.events %}<li class="{{ event.tone }}"><time>{{ event.time }}</time><div><strong>{{ event.title }}</strong><p>{{ event.detail }}</p></div></li>{% else %}<li class="empty">The opponent’s first visible lineup has not been observed yet.</li>{% endfor %}</ol></section>
+        <p class="timeline-disclosure">Fantasy HQ records the first opponent lineup it can see and every later starter-set change it observes; MFL does not provide the exact submission timestamp, so the displayed time is the observation time. The win probability chart starts before kickoff when complete projections are available, records an observation at least every 10 minutes while this matchup is being refreshed, recalculates from fantasy scores, remaining projections, and game time, and finishes at MFL’s final result. The shaded team is favored above the 50% even line. These are model estimates, not sportsbook odds or official MFL probabilities; NFL field position and timeout data are not inputs.</p>
+      </section>
+{% endif %}

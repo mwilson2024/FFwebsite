@@ -116,14 +116,17 @@ def build_roster_plan(
     current_week: int,
     recommendations: Iterable[PlayerRecommendation],
     depth_ranks: Mapping[str, int] | None = None,
+    regular_end: int = 14,
+    season_end: int = 17,
 ) -> RosterPlan:
     roster = tuple(roster)
     candidates = tuple(
         item for item in recommendations
         if not item.is_rostered and item.is_claimable
     )
-    weeks = sorted(set(range(current_week, min(18, current_week + 5) + 1)) | {
-        week for week in (15, 16, 17) if week >= current_week
+    playoffs = range(regular_end + 1, season_end + 1)
+    weeks = sorted(set(range(current_week, min(season_end, current_week + 5) + 1)) | {
+        week for week in playoffs if week >= current_week
     })
     week_rows = []
     for week in weeks:
@@ -136,7 +139,7 @@ def build_roster_plan(
         active = [player for player in roster if player not in bye_players]
         assigned = assign_lineup_slots(active, settings)
         missing = tuple(label for label, player in assigned if player is None)
-        week_rows.append(PlannerWeek(week, week in {15, 16, 17}, bye_players, missing, complete))
+        week_rows.append(PlannerWeek(week, week in playoffs, bye_players, missing, complete))
 
     player_rows = []
     for player in sorted(roster, key=lambda item: (_position(item.position), item.name.casefold())):
@@ -149,7 +152,7 @@ def build_roster_plan(
             elif team not in games:
                 label, tone = "BYE", "bye"
             else:
-                label, tone = games[team], "playoff" if week in {15, 16, 17} else "game"
+                label, tone = games[team], "playoff" if week in playoffs else "game"
             cells.append((week, label, tone))
         player_rows.append(PlannerPlayer(player, projections.get(player.id), tuple(cells)))
 

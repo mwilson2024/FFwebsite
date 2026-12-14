@@ -228,3 +228,68 @@ html[data-theme] .command-card a.command-priority {
   background:var(--site-accent); color:var(--site-on-accent);
 }
 .command-card .command-disclosure summary { cursor:pointer; padding:12px 0; min-height:44px; font-weight:700; }
+
+/* Matchup, player research and league navigation */
+.score-jumps,.incoming-summary,.trade-running,.round-switch:not([hidden]) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 0;
+}
+.score-jumps { justify-content:center; }
+.score-jumps a,.score-return,.studio-compare,.what-if,.incoming-summary a,.trade-running a,.result-link {
+  display:inline-flex; align-items:center; min-height:44px; color:var(--site-link); font-weight:700;
+  font-size:14px; text-underline-offset:3px;
+}
+.score-jumps a,.score-return,.studio-compare { padding:6px 12px; border-radius:10px; background:var(--site-raised); }
+#current-kickoff,#win-history,#scoreboard,#standings,#playoff-race { scroll-margin-top:150px; }
+.score-return { margin:6px 0; }
+.multi-starters { padding:10px 14px; }
+.multi-starters summary { cursor:pointer; font-weight:700; padding:12px 0; }
+.multi-starter-group { margin-top:10px; min-width:0; }
+.multi-starter-group .multi-player-list { margin-top:6px; }
+.incoming-summary,.swap-review { padding:12px 16px; background:var(--site-panel); border:1px solid var(--site-line); border-radius:12px; }
+.incoming-summary a { margin-left:auto; }
+.trade-workspace .trade-submit-row {
+  position:sticky; top:var(--header-height,0px); z-index:6; background:var(--site-panel);
+  border-block:1px solid var(--site-line); padding:10px; gap:6px;
+}
+.trade-running { flex-basis:100%; padding:0; font-size:14px; font-weight:650; }
+.trade-running span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.trade-running a[hidden],.schedule-weeks article[hidden],.bracket .bracket-round[hidden],
+.ranking-setup[hidden],.round-switch[hidden] { display:none !important; }
+.schedule-game-grid article>a { grid-column:1/-1; text-align:center; font-weight:700; }
+.result-link { justify-content:flex-end; width:100%; }
+.playoff-race>.playoff-your-team { margin:14px 0; background:var(--site-raised); border:1px solid var(--site-accent); border-radius:12px; }
+html[data-theme] .round-switch button[aria-pressed="false"] { background:var(--site-raised); color:var(--site-text); border:1px solid var(--site-line); }
+html[data-theme] body .roster-view-tabs { display:flex; gap:6px; width:fit-content; margin-block:10px; }
+html[data-theme] body .roster-view-tabs a { padding:10px 18px; min-height:44px; }
+html[data-theme] body .roster-view-tabs a span { display:none; }
+html[data-theme] body .roster-view-tabs a.active strong { color:var(--site-on-accent); }
+@media(max-width:760px) {
+  .round-switch:not([hidden]) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
+  .round-switch button { font-size:12px; padding:6px; min-height:44px; white-space:normal; }
+  .round-switch:not([hidden])+.bracket-scroll .bracket { display:block; min-width:0; width:100%; }
+  .round-switch:not([hidden])+.bracket-scroll .bracket-game::before,
+  .round-switch:not([hidden])+.bracket-scroll .bracket-game::after { display:none; }
+  .score-jumps a { font-size:12px; padding:6px; }
+  .trade-workspace .trade-submit-row { position:static; }
+  .trade-running { font-size:13px; }
+  html body .board-filter-panel .board-filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; }
+  html body .board-filters label { min-width:0; }
+  html body .board-filters label:has(#player-filter) { grid-column:1/-1; order:-3; }
+  html body .board-filters label:has(#position-filter),html body .board-filters label:has(#status-filter) { order:-2; }
+  html body .waiver-workspace .waiver-table.show-advanced td.primary-rank-cell::before { content:attr(data-rank-source) " "; }
+  html body .leader-table tbody th[data-label="Player"] { position:sticky; left:0; z-index:1; background:var(--site-panel); }
+}
+@media (max-width: 760px) {
+  .league-hq-page > .assistant-widget {
+    position: relative;
+    inset: auto;
+    width: fit-content;
+    margin: 1rem .75rem calc(6rem + env(safe-area-inset-bottom)) auto;
+  }
+  .league-hq-page > .assistant-widget .assistant-drawer {
+    position: fixed;
+    right: .75rem;
+    bottom: calc(5rem + env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 7rem - env(safe-area-inset-bottom));
+  }
+}

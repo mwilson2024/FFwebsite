@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/static/lions.css?v=1">
   <link rel="stylesheet" href="/static/rosters.css?v=3">
   <meta name="csrf-token" content="{{ session.csrf_token }}">
-  <script src="/static/app.js?v=20261214-pass2" defer></script><script src="/static/trades.js?v=2" defer></script><script src="/static/hub.js?v=20261027-fast-freshness" defer></script>
+  <script src="/static/app.js?v=20261214-pass3" defer></script><script src="/static/trades.js?v=20261214-pass3" defer></script><script src="/static/hub.js?v=20261027-fast-freshness" defer></script>
   {% include '_theme_assets.html' %}
 </head>
 <body>
@@ -19,7 +19,13 @@
   <main class="workspace trade-workspace" id="main-content">
     {% include '_roster_tabs.html' %}
     <div class="page-heading"><div><p class="eyebrow">TRADE CENTER</p><h1>Build an offer</h1></div></div>
-    <div class="trade-tabs"><a href="/transactions?league={{ league.id }}&amp;view=pending">Pending offers</a><a href="#trade-builder">Build offer</a><a href="#trade-block">Trade block</a><a href="#trade-ideas">Suggested trades</a></div>
+    <section class="incoming-summary">
+      <strong>Incoming offers</strong>
+      {% if trades_report.state == 'unavailable' %}<span>Couldn’t verify offers</span>
+      {% else %}<span>{{ incoming_offers|length }} · {% with verification=trades_report %}{% include '_feed_verification.html' %}{% endwith %}</span>{% endif %}
+      <a href="/transactions?league={{ league.id }}&amp;view=pending#queue-trades">Review offers →</a>
+    </section>
+    <div class="trade-tabs"><a href="#trade-builder">Build offer</a><a href="#trade-block">Trade block</a><a href="#trade-ideas">Suggested trades</a></div>
     <form method="get" action="/trades" class="trade-selectors">
       <input type="hidden" name="league" value="{{ league.id }}">
       <label>Trade partner<select name="target"><option value="">Choose a team</option>{% for id, name in teams.items() %}<option value="{{ id }}" {% if id == target %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
@@ -31,7 +37,10 @@
     <form method="post" action="/trades/preview" id="trade-builder">
       <input type="hidden" name="league" value="{{ league.id }}"><input type="hidden" name="target" value="{{ target }}"><input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
       {% if editing_review %}<input type="hidden" name="editing_review" value="{{ editing_review }}">{% endif %}
-      <div class="trade-submit-row"><p id="trade-selection-status" role="status">Choose at least one player or draft pick from each team.</p><button type="submit" id="review-trade" {% if not target %}disabled{% endif %}>Review offer →</button></div>
+      <div class="trade-submit-row">
+        <div class="trade-running"><span data-package="give">You send</span><span data-package="receive">You receive</span>
+          <a hidden data-trade-compare target="_blank" rel="noopener">Compare players ↗</a>
+        </div><p id="trade-selection-status" role="status">Choose at least one player or draft pick from each team.</p><button type="submit" id="review-trade" {% if not target %}disabled{% endif %}>Review offer →</button></div>
       <div class="trade-rosters">
         {% for side, players, picks, title, team_name in [('give', own_players, own_picks, 'You send', 'Your team'), ('receive', other_players, other_picks, 'You receive', teams.get(target, 'Choose a trade partner'))] %}
         {% set selected_players = selected_give if side == 'give' else selected_receive %}

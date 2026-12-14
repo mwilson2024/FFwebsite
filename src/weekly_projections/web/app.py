@@ -81,7 +81,7 @@ from weekly_projections.insights import (
 )
 from weekly_projections.roster_planner import build_roster_plan, load_nfl_schedule
 from weekly_projections.waiver_optimizer import WaiverQueue
-from weekly_projections.live_stats import weekly_boxscore, weekly_touchdown_clips, scoring_components
+from weekly_projections.live_stats import EVENTS, weekly_boxscore, weekly_touchdown_clips, scoring_components
 from weekly_projections.usage_trends import add_verified_recent_scores, player_usage_trends
 from weekly_projections.playoff_scenarios import build_playoff_race, playoff_format
 from weekly_projections.recommendations import PlayerRecommendation, build_player_board
@@ -3166,6 +3166,7 @@ def _scoring_rule_groups(rules: dict) -> list[dict]:
         rows = [
             {
                 "event": _rule_text(item.get("event")),
+                "description": EVENTS.get(_rule_text(item.get("event")).upper(), ("", "", ""))[2],
                 "range": _rule_text(item.get("range")),
                 "points": _rule_text(item.get("points")),
             }
@@ -3877,6 +3878,7 @@ def _load_player_board(
     include_score_context: bool = True,
     include_projections: bool = True,
     pool_only: bool = False,
+    requested_week: int | None = None,
 ) -> tuple[
     int | None,
     list[MFLPlayer],
@@ -3895,6 +3897,10 @@ def _load_player_board(
         if include_reference and include_score_context
         else "home-player-board"
     )
+    if requested_week is not None:
+        if not 1 <= requested_week <= 18:
+            raise HTTPException(status_code=400, detail="Choose a week from 1 to 18")
+        board_label += f":week:{requested_week}"
     cache_key = f"{client.config.year}:{client.config.league_id}:{board_label}"
     now = time.monotonic()
     if cache is not None:
@@ -3964,7 +3970,7 @@ def _load_player_board(
         if pool_only and current is not None
         else None
         if pool_only
-        else _cached_current_week(current, client)
+        else requested_week if requested_week is not None else _cached_current_week(current, client)
     )
     roster_locked: set[str] = set()
     bye_teams: set[str] = set()
@@ -4786,6 +4792,7 @@ def _load_live_scoring_week(
     *,
     requested_week: int | None,
     matchup_index: int | None = None,
+    matchup_teams: str = "",
     current: BrowserSession | None = None,
     include_reference: bool = True,
     remembered_week: int | None = None,
@@ -4840,6 +4847,13 @@ def _load_live_scoring_week(
         ),
         None,
     )
+    if matchup_teams:
+        requested = sorted(fid.zfill(4) for fid in matchup_teams.split(","))
+        matchup_index = next((index for index, game in enumerate(live.matchups)
+                              if sorted(team.franchise_id.zfill(4) for team in game.franchises) == requested), None)
+        if matchup_index is None:
+            raise ValueError("MFL has not published this matchup for the selected week.")
+        client.selected_matchup_index = matchup_index
     if matchup_index is not None:
         if not 0 <= matchup_index < len(live.matchups):
             raise ValueError("That matchup is unavailable for this week. Choose another game.")
@@ -6427,6 +6441,20 @@ def insights_page(request: Request, league: str):
     return templates.TemplateResponse(request=request, name="insights.html", context=context)
 
 
+def _planning_calendar(current, selected, client):
+    if hasattr(client, "league_details"):
+        try:
+            details = _cached_session_read(
+                current, selected.id, "league-details", client.league_details,
+                ttl=_WEEKLY_STATIC_TTL, stale_ttl=_LEAGUE_STATIC_STALE_TTL,
+            )
+            if 1 <= details.last_regular_season_week <= details.end_week <= 18:
+                return details.last_regular_season_week, details.end_week
+        except (MFLApiError, ValueError, requests.RequestException) as exc:
+            _log_provider_error_once(current, selected.id, "planning_calendar_unavailable", exc)
+    return 14, 17
+
+
 @app.get("/planner", response_class=HTMLResponse)
 def roster_planner_page(request: Request, league: str):
     current = _require_session(request)
@@ -6460,14 +6488,16 @@ def roster_planner_page(request: Request, league: str):
         except RuntimeError as error:
             depth_error = str(error)
             _log_provider_error_once(current, selected.id, "planner_depth_unavailable", error, window=1800)
+        regular_end, season_end = _planning_calendar(current, selected, client)
         plan = build_roster_plan(
+            regular_end=regular_end, season_end=season_end,
             roster=roster, settings=settings, projections=blend.scores,
             schedule=schedule, current_week=week, recommendations=recommendations,
             depth_ranks=depth_ranks,
         )
         context = {
             "session": current, "league": selected, "active_tool": "planner",
-            "week": week, "plan": plan, "schedule_error": schedule_error,
+            "week": week, "plan": plan, "regular_end": regular_end, "season_end": season_end, "schedule_error": schedule_error,
             "depth_error": depth_error, "error": None,
         }
     except (MFLApiError, ValueError, requests.RequestException) as error:
@@ -6490,6 +6520,7 @@ def decision_simulator_page(
     kind: str = "start-sit",
     current_player: str = "",
     proposed_player: str = "",
+    week: int | None = None,
 ):
     current = _require_session(request)
     selected = _league(current, league)
@@ -6503,6 +6534,7 @@ def decision_simulator_page(
         client = _client(current, selected)
         week, roster, board, blend, _ = _load_player_board(
             client, current, include_reference=False, include_score_context=True,
+            **({"requested_week": week} if week is not None else {}),
         )
         if week is None:
             raise MFLApiError("MFL did not return the current scoring week")
@@ -6538,7 +6570,9 @@ def decision_simulator_page(
             except RuntimeError as error:
                 schedule = {}
                 _log_provider_error_once(current, selected.id, "simulator_schedule_unavailable", error, window=1800)
+            regular_end, season_end = _planning_calendar(current, selected, client)
             context["result"] = simulate_decision(
+                regular_end=regular_end, season_end=season_end,
                 kind=kind, current=baseline.player, proposed=target.player,
                 projections=blend.mfl_scores,
                 recent_scores=getattr(client, "player_weekly_scores", {}),
@@ -6871,10 +6905,10 @@ def confirm_pending_transaction_action(
 @app.get("/watchlist", response_class=HTMLResponse)
 def watchlist_page(
     request: Request, league: str, view: str = "watchlist",
-    p1: str = "", p2: str = "", p3: str = "",
+    p1: str = "", p2: str = "", p3: str = "", week: int | None = None,
 ):
     if view == "compare" or p1 or p2:
-        return _compare_players_page(request, league, p1, p2, p3)
+        return _compare_players_page(request, league, p1, p2, p3, week)
     current = _require_session(request)
     selected = _league(current, league)
     client = _client(current, selected)
@@ -6971,7 +7005,7 @@ def toggle_watchlist_player(request: Request, player_id: str, league: str):
 
 
 def _compare_players_page(
-    request: Request, league: str, p1: str = "", p2: str = "", p3: str = "",
+    request: Request, league: str, p1: str = "", p2: str = "", p3: str = "", week: int | None = None,
 ):
     current = _require_session(request)
     selected = _league(current, league)
@@ -6982,15 +7016,17 @@ def _compare_players_page(
     selected_labels: dict[str, str] = {}
     decision: dict | None = None
     error = ""
-    week = None
     selected_ids = list(dict.fromkeys(player_id for player_id in (p1, p2, p3) if player_id.isdecimal()))[:3]
     try:
         week, _, recommendations, _, _ = _load_player_board(
             client, current, include_reference=False, include_score_context=True,
+            **({"requested_week": week} if week is not None else {}),
         )
         choices = sorted(recommendations, key=lambda item: item.player.name.casefold())
         by_id = {item.player.id: item for item in recommendations}
         roster_choices = [item for item in choices if item.market_status == "mine"]
+        if not p1 and p2.isdecimal() and p2 in by_id and by_id[p2].market_status == "mine":
+            selected_ids = ["", p2]
         if not selected_ids:
             selected_ids = list(current.watchlists.get(selected.id, set()))[:2]
         if len(selected_ids) == 1:
@@ -7039,10 +7075,22 @@ def _compare_players_page(
                 if abs(edge) < 0.05:
                     detail = f"{target.player.name} and {baseline.player.name} have the same weekly projection."
                 elif edge > 0:
-                    detail = f"{target.player.name} projects {edge:.1f} points above {baseline.player.name} this week."
+                    detail = f"{target.player.name} projects {edge:.1f} points above {baseline.player.name} in Week {week}."
                 else:
-                    detail = f"{baseline.player.name} projects {abs(edge):.1f} points above {target.player.name} this week."
+                    detail = f"{baseline.player.name} projects {abs(edge):.1f} points above {target.player.name} in Week {week}."
             decision = {"title": title, "detail": detail, "edge": edge}
+            if baseline.market_status == "mine" and week:
+                kind = "start-sit" if target.market_status == "mine" else "trade" if target.is_rostered else "waiver"
+                same_position = _board_position(target.player) == _board_position(baseline.player)
+                decision["eligibility"] = (
+                    "Same position · check kickoff locks before making a move" if same_position
+                    else "Different positions · check FLEX and roster limits"
+                )
+                if kind == "trade" or (same_position and (kind == "start-sit" or target.is_claimable)):
+                    decision["simulation"] = "/simulator?" + urlencode({
+                        "league": selected.id, "week": week, "kind": kind,
+                        "current_player": baseline.player.id, "proposed_player": target.player.id,
+                    })
     except MFLApiError as exc:
         _log_provider_error_once(current, selected.id, "player_compare_unavailable", exc)
         error = "MFL could not load the comparison data right now."
@@ -7057,10 +7105,12 @@ def _compare_players_page(
 
 @app.get("/compare", response_class=HTMLResponse, include_in_schema=False)
 def compare_players_redirect(
-    request: Request, league: str, p1: str = "", p2: str = "", p3: str = "",
+    request: Request, league: str, p1: str = "", p2: str = "", p3: str = "", week: int | None = None,
 ):
     _require_session(request)
     query = {"league": league, "view": "compare"}
+    if week is not None:
+        query["week"] = str(week)
     query.update({key: value for key, value in (("p1", p1), ("p2", p2), ("p3", p3)) if value})
     return RedirectResponse("/watchlist?" + urlencode(query), status_code=303)
 
@@ -8119,6 +8169,7 @@ def rosters_page(request: Request, league: str, team: str = "", view: str = "tea
                 "players": players,
                 "groups": groups,
             })
+        teams.sort(key=lambda team: not team["is_own"])
         for roster_team in teams:
             all_players.extend(
                 {
@@ -8630,7 +8681,7 @@ def multi_scores_league(request: Request, league_id: str, week: int | None = Non
                 teams.append(payload)
             matchups.append({
                 "index": index,
-                "game_state": view.game_state,
+                "game_state": "Bye" if len(teams) == 1 else view.game_state,
                 "is_own_matchup": any(team.get("is_own") for team in teams),
                 "teams": teams,
                 "href": f"/scores?league={selected.id}&week={selected_week}&matchup={index}",
@@ -8662,7 +8713,7 @@ def multi_scores_league(request: Request, league_id: str, week: int | None = Non
 @app.get("/scores", response_class=HTMLResponse)
 def scores_page(
     request: Request, league: str, week: int | None = None, matchup: str = "",
-    view: str = "timeline", matchup_week: int | None = None,
+    view: str = "timeline", matchup_week: int | None = None, teams: str = "",
 ):
     current = _session(request)
     if not current:
@@ -8674,6 +8725,7 @@ def scores_page(
     # in its week selector must not reuse an index from those older options.
     if week is None or (matchup_week is not None and matchup_week != week):
         matchup = ""
+        teams = ""
     try:
         matchup_index = int(matchup) if matchup else None
     except ValueError:
@@ -8704,8 +8756,11 @@ def scores_page(
             _load_live_scoring_week(
                 client, requested_week=week, remembered_week=current.selected_week, current=current,
                 **({"matchup_index": matchup_index} if matchup_index is not None and view != "all" else {}),
+                **({"matchup_teams": teams} if teams and view != "all" else {}),
             )
         )
+        if teams and view != "all":
+            matchup_index = client.selected_matchup_index
         _remember_catalog(current, client)
     except (MFLApiError, ValueError) as caught:
         if isinstance(caught, MFLApiError):
@@ -9365,6 +9420,13 @@ def trades_page(request: Request, league: str, target: str = "", give: str = "",
     except (MFLApiError, ValueError) as exc:
         log_error("trade_rosters_failed", exc)
         error = str(exc) if isinstance(exc, ValueError) else "MFL could not load the selected roster. Use Load rosters to retry. If it keeps failing, disconnect and sign in again. No offer was sent."
+    incoming_offers = []
+    trades_report = {"state": "unavailable"}
+    if not error and hasattr(client, "pending_trades"):
+        pending, trades_report = _pending_mfl_report(
+            current, selected, "pending-trades", client.pending_trades, ttl=90, stale_ttl=1800,
+        )
+        incoming_offers = [trade for trade in pending if trade.offering_team.zfill(4) != selected.franchise_id.zfill(4)]
     selected_give = {player.id for player in trade_draft.give} if trade_draft else set(give.split(","))
     selected_receive = {player.id for player in trade_draft.receive} if trade_draft else {receive}
     selected_give_assets = {asset.code for asset in trade_draft.give_assets} if trade_draft else set()
@@ -9396,6 +9458,7 @@ def trades_page(request: Request, league: str, target: str = "", give: str = "",
         "error": error, "week": current.selected_week,
         "selected_give": selected_give, "selected_receive": selected_receive,
         "selected_give_assets": selected_give_assets, "selected_receive_assets": selected_receive_assets,
+        "incoming_offers": incoming_offers, "trades_report": trades_report,
         "trade_comments": trade_draft.comments if trade_draft else "",
         "editing_review": draft if trade_draft else "", "draft_notice": draft_notice,
         "wanted": wanted, "package_size": package_size if package_size in {1,2} else 2,

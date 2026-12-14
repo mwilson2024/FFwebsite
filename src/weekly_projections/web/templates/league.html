@@ -13,7 +13,7 @@
   {% include '_theme_assets.html' %}
 </head>
 <body class="league-hq-page">
-  {% set active_tool = 'league' %}{% include '_league_header.html' %}
+  {% set active_tool = 'league' %}{% set inline_assistant = true %}{% include '_league_header.html' %}
   <main class="league-hq-shell" id="main-content">
     {% if error %}
       <div class="error" role="alert">{{ error }}{% include '_error_reference.html' %}</div>
@@ -46,6 +46,7 @@
       <div class="league-section-heading"><div><span class="card-kicker">OFFICIAL MFL</span><h2>{% if last_results_week %}Week {{ last_results_week }} results{% else %}Last week results{% endif %}</h2></div>{% if last_results_week %}<a href="/scores?league={{ league.id }}&amp;week={{ last_results_week }}&amp;view=all">Open all scoring details →</a>{% endif %}</div>
       {% if last_week_results %}<div class="results-grid">
         {% for result in last_week_results %}<article class="result-matchup">
+          <a class="result-link" href="/scores?league={{ league.id }}&amp;week={{ last_results_week }}&amp;teams={{ result.teams|map(attribute='id')|join(',') }}">View matchup →</a>
           {% for team in result.teams %}<div class="result-team {{ 'winner' if team.winner else '' }}">
             {% if team.logo_url %}<img src="{{ team.logo_url }}" alt="">{% else %}<span class="result-monogram">{{ team.name[:2]|upper }}</span>{% endif %}
             <strong>{{ team.name }}</strong><b>{{ '%.2f'|format(team.score) }}</b>{% if team.winner %}<small>W</small>{% endif %}
@@ -126,6 +127,9 @@
     <section class="league-card" id="playoffs">
       <div class="league-section-heading"><div><span class="card-kicker">LOCAL PROJECTION</span><h2>Playoff bracket</h2></div><p>Division leaders seed 1–3; best remaining records fill 4–8</p></div>
       {% if playoff_rounds %}
+      <nav class="round-switch" aria-label="Playoff rounds" hidden>
+        {% for round in playoff_rounds %}<button type="button" data-round="{{ loop.index }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ round.name }}</button>{% endfor %}
+      </nav>
       <div class="bracket-scroll" aria-label="Projected playoff bracket">
         <div class="bracket">
           {% for round in playoff_rounds %}
@@ -189,5 +193,6 @@
     {% endif %}
     {% endif %}
   </main>
+  {% set assistant_widget_league = league %}{% include '_assistant_widget.html' %}
 </body>
 </html>

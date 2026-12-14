@@ -146,3 +146,50 @@
     });
   });
 })();
+
+(() => {
+  const schedule = document.querySelector('#my-schedule');
+  schedule?.addEventListener('change', () => {
+    document.querySelectorAll('.schedule-weeks details').forEach(week => {
+      const games = [...week.querySelectorAll('[data-schedule-game]')];
+      games.forEach(game => { game.hidden = schedule.checked && game.dataset.mine !== 'yes'; });
+      const visible = games.filter(game => !game.hidden).length;
+      const count = week.querySelector('summary span');
+      if (count) {
+        count.dataset.original ||= count.textContent;
+        count.textContent = !schedule.checked ? count.dataset.original :
+          visible ? `${visible} matchup${visible === 1 ? '' : 's'}` : 'No team matchup listed';
+      }
+    });
+  });
+  const rounds = document.querySelector('.round-switch');
+  if (rounds) {
+    const mobile = matchMedia('(max-width:760px)');
+    function selectRound(number) {
+      rounds.hidden = !mobile.matches;
+      rounds.querySelectorAll('[data-round]').forEach(button => {
+        const chosen = button.dataset.round === number;
+        button.setAttribute('aria-pressed', String(chosen));
+        document.querySelector('.bracket-round-' + button.dataset.round).hidden = mobile.matches && !chosen;
+      });
+    }
+    rounds.addEventListener('click', event => {
+      const button = event.target.closest('[data-round]');
+      if (button) selectRound(button.dataset.round);
+    });
+    const resize = () => selectRound(rounds.querySelector('[aria-pressed="true"]').dataset.round);
+    mobile.addEventListener('change', resize);
+    resize();
+  }
+  const later = document.querySelector('[data-defer-rankings]');
+  if (later) {
+    later.hidden = false;
+    const setup = later.closest('.ranking-setup');
+    const hide = () => { setup.hidden = true; };
+    try { if (sessionStorage.getItem('rankings-later')) hide(); } catch {}
+    later.addEventListener('click', () => {
+      hide();
+      try { sessionStorage.setItem('rankings-later', '1'); } catch {}
+    });
+  }
+})();

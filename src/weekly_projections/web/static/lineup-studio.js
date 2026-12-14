@@ -143,7 +143,13 @@
         bench.addEventListener('click',()=>{if(draft.bench(id)){render();say(`${name(id)} moved to the bench in your draft. Fill the open slot before review.`);slots.querySelector(`[data-slot-select="${index}"]`)?.focus({preventScroll:true});}});
         const details = make('button','','Player details'); details.type='button';
         details.addEventListener('click',()=>{menu.open=false;row.querySelector('[data-player-card]').click();});
-        actions.append(bench,details);
+        const compare = make('a', 'studio-compare', 'Compare players');
+        compare.href = '/watchlist?' + new URLSearchParams({
+          league:form.elements.league_id.value, week:form.elements.week.value, view:'compare', p2:id
+        });
+        compare.target = '_blank';
+        compare.rel = 'noopener';
+        actions.append(bench,details,compare);
       }
       menu.append(summary,actions);
       if (row) slot.append(menu);

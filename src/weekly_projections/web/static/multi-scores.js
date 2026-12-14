@@ -116,6 +116,7 @@
     container.classList.remove('is-loading', 'has-error');
     const state = container.querySelector(':scope > header > span');
     const body = container.querySelector('.multi-score-matchups');
+    const expanded = new Set([...body.querySelectorAll('details[open]')].map(item => item.dataset.game));
     body.replaceChildren();
     if (data.error) {
       container.classList.add('has-error');
@@ -151,7 +152,16 @@
       card.append(renderWinProbability(matchup));
       const teams = element('div', 'multi-matchup-teams');
       matchup.teams.forEach(team => teams.append(renderTeam(team)));
-      card.append(teams); body.append(card); syncFollowCard(card);
+      const starters = element('details', 'multi-starters');
+      starters.dataset.game = card.dataset.followKey;
+      starters.open = expanded.has(starters.dataset.game);
+      starters.append(element('summary', '', 'Starter stats'));
+      teams.querySelectorAll('.multi-player-list').forEach((list,index) => {
+        const group = element('section', 'multi-starter-group');
+        group.append(element('strong', '', matchup.teams[index].name), list);
+        starters.append(group);
+      });
+      card.append(teams, starters); body.append(card); syncFollowCard(card);
     });
     if (!data.matchups.length) body.append(element('p', 'multi-score-error', 'MFL has not published matchups for this week.'));
   };

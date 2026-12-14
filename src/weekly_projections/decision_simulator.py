@@ -59,6 +59,8 @@ def simulate_decision(
     recent_scores: Mapping[str, tuple[float, ...]],
     schedule: Mapping[int, Mapping[str, str]],
     current_week: int,
+    regular_end: int = 14,
+    season_end: int = 17,
 ) -> DecisionResult:
     if kind not in {"start-sit", "waiver", "trade"}:
         raise ValueError("Choose a start/sit, waiver, or trade decision")
@@ -69,15 +71,15 @@ def simulate_decision(
         if current_outcome.projection is not None and proposed_outcome.projection is not None
         else None
     )
-    remaining_regular = max(0, 14 - current_week + 1)
+    remaining_regular = max(0, regular_end - current_week + 1)
     ros = round(weekly_delta * remaining_regular, 2) if weekly_delta is not None else None
     bye_notes = []
     for label, player in (("Current", current), ("Proposed", proposed)):
-        bye = next((week for week in range(max(1, current_week), 15)
+        bye = next((week for week in range(max(1, current_week), regular_end + 1)
                     if len(schedule.get(week, {})) >= 24 and player.team.upper() not in schedule[week]), None)
         bye_notes.append(f"{label}: Week {bye} bye" if bye else f"{label}: no confirmed remaining bye in the loaded schedule")
     playoff_notes = []
-    for week in (15, 16, 17):
+    for week in range(regular_end + 1, season_end + 1):
         games = schedule.get(week, {})
         current_game = games.get(current.team.upper(), "Schedule unavailable")
         proposed_game = games.get(proposed.team.upper(), "Schedule unavailable")
@@ -85,7 +87,7 @@ def simulate_decision(
     assumptions = (
         "MFL league-scored weekly projections are used when available; missing projections remain unavailable.",
         "Floor and ceiling use recent MFL scores when supplied, otherwise a clearly heuristic ±35% range (minimum two points).",
-        "Rest-of-season impact is a pace extrapolation through Week 14, not a dynasty value or acceptance model.",
+        f"Rest-of-season impact extends the weekly projection difference through Week {regular_end}.",
         "Bye and playoff context comes from the loaded NFL schedule and does not predict injuries, usage, or weather.",
         "This comparison never changes a lineup, submits a waiver, or sends a trade.",
     )

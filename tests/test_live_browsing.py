@@ -90,7 +90,7 @@ def test_other_matchup_selection_loads_its_players_and_keeps_week(monkeypatch):
     multi_page = client.get('/scores?league=1&view=multi')
     assert multi_page.status_code == 200
     assert 'Multi-league live scores' in multi_page.text
-    assert '/static/multi-scores.js?v=20261214-week' in multi_page.text
+    assert '/static/multi-scores.js?v=20261214-pass3' in multi_page.text
     prior = client.get('/scores?league=1&view=multi&week=1&matchup=1')
     assert 'data-score-week="1"' in prior.text
     assert 'week=1&amp;view=matchup&amp;matchup=1' in prior.text

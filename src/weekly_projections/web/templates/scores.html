@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/fantasy.css?v=20261116-experimental-timeline-v6">
   <link rel="stylesheet" href="/static/lions.css?v=1">
   <meta name="csrf-token" content="{{ session.csrf_token }}">
-  <script src="/static/diagnostics.js" defer></script><script src="/static/app.js?v=20261214-pass2" defer></script>
+  <script src="/static/diagnostics.js" defer></script><script src="/static/app.js?v=20261214-pass3" defer></script>
   {% include '_theme_assets.html' %}
   {% if score_view == 'timeline' %}<link rel="stylesheet" href="/static/broadcast-timeline.css?v=20261119-bench-compact"><script src="/static/mobile-timeline-score.js?v=20261119-open-strip" defer></script>{% endif %}
 </head>
@@ -31,10 +31,10 @@
     <p class="score-current-week"><a href="/scores?league={{ league.id }}&amp;week={{ current_week }}&amp;view={{ score_view }}">Back to current Week {{ current_week }} →</a></p>
     {% endif %}
     {% if error %}<div class="error" role="alert">{{ error }}{% include '_error_reference.html' %}</div>{% endif %}
-    {% if score_verification %}<p class="data-note">Week {{ week }} scores. {% with verification=score_verification %}{% include '_feed_verification.html' %}{% endwith %}</p>{% endif %}
+    {% if score_verification %}<p class="data-note" data-score-verification>Week {{ week }} scores. {% with verification=score_verification %}{% include '_feed_verification.html' %}{% endwith %}</p>{% endif %}
     {% if score_view == 'all' and live %}<section class="league-scoreboard" aria-labelledby="league-scoreboard-heading"><div class="arena-strip"><span>WEEK {{ week }}</span><strong id="league-scoreboard-heading">ALL LEAGUE SCORES</strong><span>MFL LIVE SCORING</span></div><div class="league-score-grid">{% for matchup in live.matchups %}<article class="league-score-game">{% for team in matchup.franchises %}<div class="{{ 'winning' if team.score == (matchup.franchises|map(attribute='score')|max) and matchup.franchises|length > 1 else '' }}"><span>{{ franchise_names.get(team.franchise_id, 'Franchise ' ~ team.franchise_id) }}</span><strong>{{ '%.2f'|format(team.score) }}</strong><small>{{ team.players_currently_playing }} playing · {{ team.players_yet_to_play }} left</small></div>{% endfor %}<a href="/scores?league={{ league.id }}&week={{ week }}&matchup={{ loop.index0 }}&view={{ 'matchup' if score_view == 'matchup' else 'timeline' }}">View matchup →</a></article>{% endfor %}</div><footer class="scoring-attribution">Official MFL league scoring.<span id="refresh-status">{% if refresh_seconds %}Live · updates in <b id="refresh-countdown">{{ refresh_seconds }}</b>s{% else %}Auto-updates paused · no NFL game confirmed live.{% endif %}</span><a href="/scores?league={{ league.id }}&week={{ week }}&view=all">Refresh now</a></footer></section>{% endif %}
     {% if head_to_head and score_view != 'all' %}
-    <section class="matchup-arena" aria-label="Week {{ week }} matchup">
+    <section id="scoreboard" tabindex="-1" class="matchup-arena" aria-label="Week {{ week }} matchup">
       <div class="arena-strip"><span>WEEK {{ week }}</span><strong>{{ head_to_head.game_state }}</strong><span>MFL LIVE SCORING</span></div>
       {% set forecast = head_to_head.forecast %}
       <div class="arena-scoreboard">
@@ -65,6 +65,12 @@
         </article>
         {% endfor %}
       </div>
+      <nav class="score-jumps" aria-label="Matchup shortcuts">
+        {% if score_view == 'timeline' and experimental_timeline and experimental_timeline.windows %}
+        <a href="#current-kickoff" data-jump-kickoff>Jump to current kickoff</a>
+        {% endif %}
+        <a href="#win-history">Win probability history</a>
+      </nav>
       {% if score_view == 'timeline' %}
       {% if experimental_timeline %}{% include '_experimental_scoring_timeline.html' %}{% endif %}
       {% include '_timeline_bench.html' %}
@@ -79,33 +85,7 @@
       <div class="paired-boxscore">{% set paired_rows = head_to_head.rows() %}{% include '_matchup_rows.html' %}</div>
       {% if not head_to_head.rows() %}<p class="empty">MFL has not published starter scoring for this matchup yet.</p>{% endif %}
       <details class="matchup-bench"><summary>Bench players</summary>{% set paired_rows = head_to_head.rows(false) %}{% include '_matchup_rows.html' %}</details>
-      {% if gameday_timeline is defined %}<section class="score-timeline" aria-labelledby="score-timeline-title">
-        <div class="score-timeline-heading"><div><p class="eyebrow">WEEK-LONG MATCHUP HISTORY</p><h2 id="score-timeline-title">Game odds &amp; opponent lineup moves</h2></div><span>{{ gameday_timeline.probability|length }} odds observations</span></div>
-        {% if gameday_timeline.probability %}
-        <div class="odds-summary" aria-label="Opening and current matchup odds"><article><span>Opening</span><strong>{{ '%.2f'|format(gameday_timeline.opening.left) }}%</strong><small>{{ gameday_timeline.left_name }}</small></article><article><span>{{ gameday_timeline.end_label|title }}</span><strong>{{ '%.2f'|format(gameday_timeline.latest.left) }}%</strong><small>{{ gameday_timeline.left_name }}</small></article><article><span>Week swing</span><strong>{{ '%+.2f'|format(gameday_timeline.left_swing) }}</strong><small>percentage points</small></article></div>
-        <div class="win-chart week-odds-chart" role="img" aria-label="Week-long win probability area chart from opening to {{ gameday_timeline.end_label|lower }}: {{ gameday_timeline.left_name }} {{ '%.2f'|format(gameday_timeline.latest.left) }} percent, {{ gameday_timeline.right_name }} {{ '%.2f'|format(gameday_timeline.latest.right) }} percent. The 50 percent line represents even odds.">
-          <div class="odds-legend"><span class="team-one"><i></i><strong>{{ gameday_timeline.left_name }}</strong> {{ '%.2f'|format(gameday_timeline.latest.left) }}%</span><span class="team-two"><i></i><strong>{{ gameday_timeline.right_name }}</strong> {{ '%.2f'|format(gameday_timeline.latest.right) }}%</span></div>
-          <div class="odds-plot">
-            <svg viewBox="0 0 720 180" preserveAspectRatio="none" aria-hidden="true">
-              <defs>
-                <linearGradient id="win-probability-line" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="720" y2="0"><stop class="odds-line-start" offset="0%"/><stop class="odds-line-end" offset="100%"/></linearGradient>
-                <linearGradient id="win-probability-fill" x1="0" y1="0" x2="1" y2="1"><stop class="odds-fill-start" offset="0%" stop-opacity=".42"/><stop class="odds-fill-end" offset="100%" stop-opacity=".06"/></linearGradient>
-              </defs>
-              <g class="odds-grid"><line x1="0" y1="0" x2="720" y2="0"/><line x1="0" y1="45" x2="720" y2="45"/><line class="midline" x1="0" y1="90" x2="720" y2="90"/><line x1="0" y1="135" x2="720" y2="135"/><line x1="0" y1="180" x2="720" y2="180"/></g>
-              <g class="odds-boundaries"><line x1="1" y1="0" x2="1" y2="180"/><line x1="719" y1="0" x2="719" y2="180"/></g>
-              <polygon class="odds-area" points="0,180 {{ gameday_timeline.chart_points }} {{ gameday_timeline.chart_end_x }},180"/>
-              <polyline class="odds-left" points="{{ gameday_timeline.chart_points }}"/>
-              {% for marker in gameday_timeline.chart_markers %}<circle class="odds-left observation-point{% if loop.first %} opening-point{% endif %}{% if loop.last %} latest-point{% endif %}" cx="{{ marker.x }}" cy="{{ marker.y }}" r="{{ 6 if loop.last else 3 }}"><title>{{ marker.time }} · {{ '%.2f'|format(marker.value) }}%</title></circle>{% endfor %}
-            </svg>
-            <div class="odds-scale" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
-          </div>
-          <div class="odds-time-ticks" aria-hidden="true">{% for tick in gameday_timeline.time_ticks %}<time style="--tick-position:{{ tick.x }}%">{{ tick.label }}</time>{% endfor %}</div>
-          <div class="chart-axis"><span><b>BEGINNING</b>{{ gameday_timeline.opening.time }}</span><span class="chart-midpoint">{{ '%.0f'|format(gameday_timeline.progress_percent) }}% OF MATCHUP COMPLETE · 50% EVEN</span><span>{% if gameday_timeline.end_label == 'FINAL' %}<b>END</b>{{ gameday_timeline.latest.time }}{% else %}<b>MATCHUP END</b>All starters final{% endif %}</span></div>
-        </div>
-        {% else %}<p class="empty">Week-long odds need complete starter projections. Fantasy HQ will begin the chart as soon as an estimate is available.</p>{% endif %}
-        <section class="opponent-lineup-history" aria-labelledby="opponent-lineup-title"><div class="opponent-lineup-heading"><div><p class="eyebrow">OBSERVED MFL LINEUP</p><h3 id="opponent-lineup-title">{{ gameday_timeline.opponent_name }} lineup timeline</h3></div><span>{{ gameday_timeline.lineup_observations }} observations</span></div><ol class="lineup-event-list">{% for event in gameday_timeline.events %}<li class="{{ event.tone }}"><time>{{ event.time }}</time><div><strong>{{ event.title }}</strong><p>{{ event.detail }}</p></div></li>{% else %}<li class="empty">The opponent’s first visible lineup has not been observed yet.</li>{% endfor %}</ol></section>
-        <p class="timeline-disclosure">Fantasy HQ records the first opponent lineup it can see and every later starter-set change it observes; MFL does not provide the exact submission timestamp, so the displayed time is the observation time. The win probability chart starts before kickoff when complete projections are available, records an observation at least every 10 minutes while this matchup is being refreshed, recalculates from fantasy scores, remaining projections, and game time, and finishes at MFL’s final result. The shaded team is favored above the 50% even line. These are model estimates, not sportsbook odds or official MFL probabilities; NFL field position and timeout data are not inputs.</p>
-      </section>
+      {% if gameday_timeline is defined %}
       <section class="score-timeline live-stat-tracker" data-stat-tracker data-tracker-key="{{ league.id }}:{{ week }}:{% for team in head_to_head.teams %}{{ team.franchise_id }}{% if not loop.last %}-{% endif %}{% endfor %}" aria-labelledby="stat-tracker-title">
         <div class="score-timeline-heading"><div><p class="eyebrow">LIVE STAT LINE</p><h2 id="stat-tracker-title">Live point tracker</h2></div><span><b id="stat-tracker-count">0</b> events this tab</span></div>
         <div id="stat-discrepancy-alerts" class="stat-discrepancy-alerts" aria-live="polite"></div>
@@ -113,8 +93,9 @@
         <p class="timeline-disclosure">During a live game, tracker points come from ESPN’s stat line scored with the supported parts of this league’s MFL rules. When the game becomes final, the tracker switches to MFL’s authoritative total and calls out any difference. Special, tiered, or unsupported rules can cause a discrepancy. The chart remains the app’s projection-based estimate, not an official MFL probability.</p>
       </section>{% endif %}
       {% endif %}
+      {% include '_matchup_history.html' %}
       <details class="forecast-method"><summary>About the win estimate</summary><p>A rough, uncalibrated estimate from current MFL points, league-scored projections and game time remaining. It assumes independent player outcomes with a 65% projection-based spread. Missing starters or projections can make it unavailable; it is not MFL’s official probability.</p></details>
-      <footer class="scoring-attribution">Scores and projections use this league’s MFL scoring rules.<span id="refresh-status">{% if refresh_seconds %}Live · updates in <b id="refresh-countdown">{{ refresh_seconds }}</b>s{% elif next_kickoff %}Auto-updates paused until the next NFL kickoff.{% else %}Auto-updates paused · no NFL game confirmed live.{% endif %}</span><a href="/scores?league={{ league.id }}&week={{ week }}&view={{ score_view }}{% if viewed_matchup is not none and viewed_matchup is defined %}&matchup={{ viewed_matchup }}{% endif %}">Refresh now</a></footer>
+      <footer class="scoring-attribution">Scores and projections use this league’s MFL scoring rules.<span id="refresh-status">{% if refresh_seconds %}Live · updates in <b id="refresh-countdown">{{ refresh_seconds }}</b>s{% elif next_kickoff %}Auto-updates paused until the next NFL kickoff.{% else %}Auto-updates paused · no NFL game confirmed live.{% endif %}</span><a data-score-refresh href="/scores?league={{ league.id }}&week={{ week }}&view={{ score_view }}{% if viewed_matchup is not none and viewed_matchup is defined %}&matchup={{ viewed_matchup }}{% endif %}">Refresh now</a></footer>
     </section>
     {% endif %}
     {% if live %}

@@ -136,6 +136,15 @@
     saveTrackerState(); renderStatTracker();
   };
   renderStatTracker();
+  document.addEventListener('click', event => {
+    const jump = event.target.closest('[data-jump-kickoff]');
+    if (!jump) return;
+    const focus = document.querySelector('[data-timeline-focus]');
+    if (!focus) return;
+    event.preventDefault();
+    focus.focus({preventScroll:true});
+    focus.scrollIntoView({block:'start', inline:'center'});
+  });
   const timelineFocus = document.querySelector('[data-timeline-focus]');
   if (timelineFocus && !location.hash && performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') {
     requestAnimationFrame(() => {
@@ -151,139 +160,147 @@
       }
     });
   }
-  document.querySelectorAll('[data-timeline-scoring-player]').forEach((panel) => {
-    let loading = false;
-    let loadedAt = 0;
-    const statLines = panel.querySelector('[data-timeline-stats]');
-    const renderLines = (data) => {
-      if (!statLines) return;
-      statLines.replaceChildren();
-      const lines = Array.isArray(data.stat_lines) ? data.stat_lines : [];
-      if (!lines.length) {
-        const empty = document.createElement('span');
-        empty.textContent = data.state === 'Upcoming'
-          ? 'Stats will appear after kickoff.'
-          : 'Detailed stats unavailable; official MFL points are shown.';
-        statLines.append(empty);
-      } else {
-        lines.forEach(line => {
-          const row = document.createElement('span'); row.textContent = line; statLines.append(row);
+  function bindTimeline(root) {
+    root.querySelectorAll('[data-timeline-scoring-player]').forEach((panel) => {
+      let loading = false;
+      let loadedAt = 0;
+      const statLines = panel.querySelector('[data-timeline-stats]');
+      const renderLines = (data) => {
+        if (!statLines) return;
+        statLines.replaceChildren();
+        const lines = Array.isArray(data.stat_lines) ? data.stat_lines : [];
+        if (!lines.length) {
+          const empty = document.createElement('span');
+          empty.textContent = data.state === 'Upcoming'
+            ? 'Stats will appear after kickoff.'
+            : 'Detailed stats unavailable; official MFL points are shown.';
+          statLines.append(empty);
+        } else {
+          lines.forEach(line => {
+            const row = document.createElement('span'); row.textContent = line; statLines.append(row);
+          });
+        }
+        const source = document.createElement('b');
+        source.textContent = data.state === 'Final'
+          ? `Final MFL: ${Number(data.official_points).toFixed(2)} points`
+          : data.stat_points !== null
+            ? `Live stat line: ${Number(data.stat_points).toFixed(2)} points`
+            : `Official MFL: ${Number(data.official_points).toFixed(2)} points`;
+        statLines.append(source);
+      };
+      const loadStats = async () => {
+        if (loading || Date.now() - loadedAt < 60000) return;
+        loading = true;
+        if (statLines) statLines.textContent = 'Loading stat line…';
+        try {
+          const query = new URLSearchParams({league:panel.dataset.league, week:panel.dataset.week, franchise:panel.dataset.franchise});
+          const response = await queueStatRead(() => fetch(`/api/scoring/${encodeURIComponent(panel.dataset.scoringPlayer)}?${query}`, {signal:AbortSignal.timeout(25000)}));
+          const data = await response.json();
+          if (!response.ok) throw new Error(response.status === 409 ? data.detail : 'Scoring details are unavailable.');
+          if (!panel.isConnected) return;
+          updateStatTracker(panel, data);
+          renderLines(data);
+          loadedAt = Date.now();
+        } catch (error) {
+          if (statLines) statLines.textContent = error.name === 'TimeoutError' ? 'Stats took too long. Tap to retry.' : error.message;
+        } finally { loading = false; }
+      };
+      panel.addEventListener('pointerenter', () => loadStats(), {passive:true});
+      panel.addEventListener('focus', () => loadStats());
+      panel.addEventListener('click', () => {
+        const expanded = !panel.classList.contains('is-expanded');
+        root.querySelectorAll('[data-timeline-scoring-player].is-expanded').forEach(item => {
+          if (item !== panel) { item.classList.remove('is-expanded'); item.setAttribute('aria-expanded', 'false'); }
         });
-      }
-      const source = document.createElement('b');
-      source.textContent = data.state === 'Final'
-        ? `Final MFL: ${Number(data.official_points).toFixed(2)} points`
-        : data.stat_points !== null
-          ? `Live stat line: ${Number(data.stat_points).toFixed(2)} points`
-          : `Official MFL: ${Number(data.official_points).toFixed(2)} points`;
-      statLines.append(source);
-    };
-    const loadStats = async () => {
-      if (loading || Date.now() - loadedAt < 60000) return;
-      loading = true;
-      if (statLines) statLines.textContent = 'Loading stat line…';
-      try {
-        const query = new URLSearchParams({league:panel.dataset.league, week:panel.dataset.week, franchise:panel.dataset.franchise});
-        const response = await queueStatRead(() => fetch(`/api/scoring/${encodeURIComponent(panel.dataset.scoringPlayer)}?${query}`, {signal:AbortSignal.timeout(25000)}));
-        const data = await response.json();
-        if (!response.ok) throw new Error(response.status === 409 ? data.detail : 'Scoring details are unavailable.');
-        updateStatTracker(panel, data);
-        renderLines(data);
-        loadedAt = Date.now();
-      } catch (error) {
-        if (statLines) statLines.textContent = error.name === 'TimeoutError' ? 'Stats took too long. Tap to retry.' : error.message;
-      } finally { loading = false; }
-    };
-    panel.addEventListener('pointerenter', () => loadStats(), {passive:true});
-    panel.addEventListener('focus', () => loadStats());
-    panel.addEventListener('click', () => {
-      const expanded = !panel.classList.contains('is-expanded');
-      document.querySelectorAll('[data-timeline-scoring-player].is-expanded').forEach(item => {
-        if (item !== panel) { item.classList.remove('is-expanded'); item.setAttribute('aria-expanded', 'false'); }
+        panel.classList.toggle('is-expanded', expanded);
+        panel.setAttribute('aria-expanded', String(expanded));
+        if (expanded) loadStats();
       });
-      panel.classList.toggle('is-expanded', expanded);
-      panel.setAttribute('aria-expanded', String(expanded));
-      if (expanded) loadStats();
+      panel.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+          panel.classList.remove('is-expanded'); panel.setAttribute('aria-expanded', 'false'); panel.blur();
+        }
+      });
+      if (panel.dataset.gameState !== 'upcoming') loadStats();
     });
-    panel.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {
-        panel.classList.remove('is-expanded'); panel.setAttribute('aria-expanded', 'false'); panel.blur();
-      }
-    });
-    if (panel.dataset.gameState !== 'upcoming') loadStats();
-  });
+  }
+  bindTimeline(document);
   pointsCard?.addEventListener('click', event => {
     if (event.target === pointsCard) {
       const rect = pointsCard.getBoundingClientRect();
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) pointsCard.close();
     }
   });
-  document.querySelectorAll('[data-scoring-player]:not([data-timeline-scoring-player])').forEach((panel) => {
-    let loading = false;
-    let loadedAt = 0;
-    const statLine = document.getElementById(panel.dataset.statLine || '');
-    const content = document.createElement('div');
-    const syncCard = () => {
-      if (activePointsPanel === panel && pointsCard?.open) {
-        pointsCard.querySelector('#points-card-content').replaceChildren(...[...content.childNodes].map(node => node.cloneNode(true)));
-      }
-    };
-    const loadStats = async () => {
-      if (loading || Date.now() - loadedAt < 60000) return;
-      loading = true;
-      content.textContent = 'Loading stats…';
-      syncCard();
-      try {
-        const query = new URLSearchParams({league:panel.dataset.league, week:panel.dataset.week, franchise:panel.dataset.franchise});
-        const response = await queueStatRead(() => fetch(`/api/scoring/${encodeURIComponent(panel.dataset.scoringPlayer)}?${query}`, {signal:AbortSignal.timeout(25000)}));
-        const data = await response.json();
-        if (!response.ok) throw new Error(response.status === 409 ? data.detail : 'Scoring details are unavailable. Close and reopen to retry.');
-        updateStatTracker(panel, data);
-        content.replaceChildren();
-        const statsContainer = statLine || content;
-        if (statLine) statLine.replaceChildren();
-        const heading = panel.closest('.player-scoring-panel')?.querySelector('.stat-line-heading > strong');
-        if (heading) heading.textContent = data.state === 'Final' ? 'Final stat line' : 'Stat line';
-        (data.stat_lines || []).forEach((line) => {
-          const text = document.createElement('p'); text.className = 'stat-line'; text.textContent = line; statsContainer.append(text);
-        });
-        if (!data.stat_lines?.length) {
-          const empty = document.createElement('p');
-          empty.textContent = data.state === 'Upcoming' ? 'Stats will appear after kickoff.' : 'Detailed stats unavailable. Official points are shown below.';
-          statsContainer.append(empty);
+  function bindScoring(root) {
+    root.querySelectorAll('[data-scoring-player]:not([data-timeline-scoring-player])').forEach((panel) => {
+      let loading = false;
+      let loadedAt = 0;
+      const statLine = document.getElementById(panel.dataset.statLine || '');
+      const content = document.createElement('div');
+      const syncCard = () => {
+        if (activePointsPanel === panel && pointsCard?.open) {
+          pointsCard.querySelector('#points-card-content').replaceChildren(...[...content.childNodes].map(node => node.cloneNode(true)));
         }
-        const list = document.createElement('dl');
-        const addRow = (label, points, strong = false) => {
-          const row = document.createElement('div'); const term = document.createElement('dt'); const value = document.createElement('dd');
-          term.textContent = label; value.textContent = Number(points).toFixed(2);
-          if (strong) row.className = 'breakdown-total';
-          row.append(term, value); list.append(row);
-        };
-        (data.components || []).forEach((entry) => addRow(`${entry.label} · ${entry.stat}`, entry.points));
-        if (data.difference) addRow('Unallocated / feed difference*', data.difference);
-        if (data.state === 'Live' && data.stat_points !== null) addRow('Live stat-line tracker', data.stat_points, true);
-        addRow('Official MFL points', data.official_points, true);
-        content.append(list);
-        const note = document.createElement('p'); note.className = 'stat-note'; note.textContent = data.note;
-        if (data.difference) note.textContent += ' *Includes unsupported scoring events, special rules, or differences between feeds; this is not a verified scoring adjustment.';
-        const source = document.createElement('small'); source.textContent = data.source;
-        content.append(note, source);
-        loadedAt = Date.now();
-      } catch (error) {
-        content.textContent = error.name === 'TimeoutError' ? 'Stats took too long. Close and reopen to retry.' : error.message;
-        if (statLine) statLine.textContent = 'Stats unavailable. Open Points breakdown to retry.';
-      } finally { loading = false; syncCard(); }
-    };
-    panel.addEventListener('click', () => {
-      if (!pointsCard) return;
-      activePointsPanel = panel;
-      pointsCard.querySelector('#points-card-title').textContent = `${panel.dataset.playerName} · Points breakdown`;
-      if (!content.childNodes.length) content.textContent = `Official MFL points: ${Number(panel.dataset.officialPoints).toFixed(2)}. Loading breakdown…`;
-      if (!pointsCard.open) pointsCard.showModal();
-      syncCard(); loadStats();
+      };
+      const loadStats = async () => {
+        if (loading || Date.now() - loadedAt < 60000) return;
+        loading = true;
+        content.textContent = 'Loading stats…';
+        syncCard();
+        try {
+          const query = new URLSearchParams({league:panel.dataset.league, week:panel.dataset.week, franchise:panel.dataset.franchise});
+          const response = await queueStatRead(() => fetch(`/api/scoring/${encodeURIComponent(panel.dataset.scoringPlayer)}?${query}`, {signal:AbortSignal.timeout(25000)}));
+          const data = await response.json();
+          if (!response.ok) throw new Error(response.status === 409 ? data.detail : 'Scoring details are unavailable. Close and reopen to retry.');
+          if (!panel.isConnected) return;
+          updateStatTracker(panel, data);
+          content.replaceChildren();
+          const statsContainer = statLine || content;
+          if (statLine) statLine.replaceChildren();
+          const heading = panel.closest('.player-scoring-panel')?.querySelector('.stat-line-heading > strong');
+          if (heading) heading.textContent = data.state === 'Final' ? 'Final stat line' : 'Stat line';
+          (data.stat_lines || []).forEach((line) => {
+            const text = document.createElement('p'); text.className = 'stat-line'; text.textContent = line; statsContainer.append(text);
+          });
+          if (!data.stat_lines?.length) {
+            const empty = document.createElement('p');
+            empty.textContent = data.state === 'Upcoming' ? 'Stats will appear after kickoff.' : 'Detailed stats unavailable. Official points are shown below.';
+            statsContainer.append(empty);
+          }
+          const list = document.createElement('dl');
+          const addRow = (label, points, strong = false) => {
+            const row = document.createElement('div'); const term = document.createElement('dt'); const value = document.createElement('dd');
+            term.textContent = label; value.textContent = Number(points).toFixed(2);
+            if (strong) row.className = 'breakdown-total';
+            row.append(term, value); list.append(row);
+          };
+          (data.components || []).forEach((entry) => addRow(`${entry.label} · ${entry.stat}`, entry.points));
+          if (data.difference) addRow('Unallocated / feed difference*', data.difference);
+          if (data.state === 'Live' && data.stat_points !== null) addRow('Live stat-line tracker', data.stat_points, true);
+          addRow('Official MFL points', data.official_points, true);
+          content.append(list);
+          const note = document.createElement('p'); note.className = 'stat-note'; note.textContent = data.note;
+          if (data.difference) note.textContent += ' *Includes unsupported scoring events, special rules, or differences between feeds; this is not a verified scoring adjustment.';
+          const source = document.createElement('small'); source.textContent = data.source;
+          content.append(note, source);
+          loadedAt = Date.now();
+        } catch (error) {
+          content.textContent = error.name === 'TimeoutError' ? 'Stats took too long. Close and reopen to retry.' : error.message;
+          if (statLine) statLine.textContent = 'Stats unavailable. Open Points breakdown to retry.';
+        } finally { loading = false; syncCard(); }
+      };
+      panel.addEventListener('click', () => {
+        if (!pointsCard) return;
+        activePointsPanel = panel;
+        pointsCard.querySelector('#points-card-title').textContent = `${panel.dataset.playerName} · Points breakdown`;
+        if (!content.childNodes.length) content.textContent = `Official MFL points: ${Number(panel.dataset.officialPoints).toFixed(2)}. Loading breakdown…`;
+        if (!pointsCard.open) pointsCard.showModal();
+        syncCard(); loadStats();
+      });
+      if (statLine && panel.dataset.gameState !== 'upcoming') loadStats();
     });
-    if (statLine && panel.dataset.gameState !== 'upcoming') loadStats();
-  });
+  }
+  bindScoring(document);
   const touchdownCard = document.querySelector('#touchdown-card');
   let activeTouchdownButton = null;
   touchdownCard?.addEventListener('click', event => {
@@ -370,19 +387,23 @@
       }
     });
   });
-  document.querySelectorAll('[data-kickoff]').forEach((time) => {
-    time.textContent = new Intl.DateTimeFormat(undefined, {weekday:'short', hour:'numeric', minute:'2-digit', timeZoneName:'short'}).format(new Date(Number(time.dataset.kickoff) * 1000));
-  });
-  document.querySelectorAll('.player-headshot').forEach((image) => {
-    image.addEventListener('error', () => { image.hidden = true; });
-    if (image.complete && !image.naturalWidth) image.hidden = true;
-  });
+  function bindImagesAndTimes(root) {
+    root.querySelectorAll('[data-kickoff]').forEach((time) => {
+      time.textContent = new Intl.DateTimeFormat(undefined, {weekday:'short', hour:'numeric', minute:'2-digit', timeZoneName:'short'}).format(new Date(Number(time.dataset.kickoff) * 1000));
+    });
+    root.querySelectorAll('.player-headshot').forEach((image) => {
+      image.addEventListener('error', () => { image.hidden = true; });
+      if (image.complete && !image.naturalWidth) image.hidden = true;
+    });
+  }
+  bindImagesAndTimes(document);
   const card = document.querySelector('#player-card');
   const watchButton = card?.querySelector('#card-watch');
   const compareLink = card?.querySelector('#card-compare');
   let cardRequest = 0;
-  document.querySelectorAll('[data-player-card]').forEach((button) => button.addEventListener('click', async () => {
-    if (!card) return;
+  document.addEventListener('click', async event => {
+    const button = event.target.closest('[data-player-card]');
+    if (!card || !button) return;
     const requestId = ++cardRequest;
     const name = card.querySelector('#card-name');
     const status = card.querySelector('#card-status');
@@ -422,11 +443,24 @@
         watchButton.textContent = player.watched ? 'Remove from watchlist' : 'Add to watchlist';
         watchButton.hidden = false;
       }
-      if (compareLink) {
-        compareLink.href = `/watchlist?${new URLSearchParams({league:button.dataset.league,view:"compare",p1:button.dataset.playerCard})}`;
-        compareLink.hidden = false;
-      }
     };
+    const playerName = button.querySelector('strong')?.textContent || button.dataset.playerName;
+    if (playerName) name.textContent = playerName;
+    const avatar = button.querySelector('img');
+    if (avatar) { photo.src = avatar.src; photo.hidden = false; }
+    const projected = button.closest('[data-projection]')?.dataset.projection;
+    if (projected && projected !== '-9999' && Number.isFinite(Number(projected))) {
+      status.textContent = `${Number(projected).toFixed(1)} projected points · Loading details…`;
+    }
+    if (compareLink) {
+      const params = new URLSearchParams({league:button.dataset.league, view:'compare', p1:button.dataset.playerCard});
+      if (button.dataset.week) params.set('week',button.dataset.week);
+      const drop = document.querySelector('#move-builder [name="drop_id"]');
+      const other = button.closest('[data-player-row]') && drop?.value;
+      if (other && other !== button.dataset.playerCard) params.set('p2',other);
+      compareLink.href = '/watchlist?' + params;
+      compareLink.hidden = false;
+    }
     card.showModal();
     let summaryLoaded = false;
     const query = new URLSearchParams({league:button.dataset.league});
@@ -500,7 +534,7 @@
         ? (error.name === 'TimeoutError' ? 'Weekly performance is taking too long. Identity and player actions are still available.' : 'Weekly performance is temporarily unavailable. Identity and player actions are still available.')
         : 'Player details are unavailable. Close this card and try again.';
     }
-  }));
+  });
   watchButton?.addEventListener('click', async () => {
     if (!watchButton.dataset.player || !watchButton.dataset.league) return;
     watchButton.disabled = true;
@@ -666,7 +700,8 @@
   applySort();
   updateModeFields();
   updateReviewState();
-  if (filterPanel && window.matchMedia("(max-width: 760px)").matches && !search?.value) filterPanel.open = false;
+  // Keep the core search controls visible on small screens.
+  if (filterPanel) filterPanel.open = true;
 
   const marketWorkspace = document.querySelector("[data-player-market-enrichment]");
   const replaceMetric = (cell, value, secondary = "", className = "") => {
@@ -786,6 +821,7 @@
         replaceMetric(row.querySelector(".median-cell"), player.median === null ? null : Number(player.median).toFixed(1), player.median === null ? "" : `Last ${player.median_window}`);
         replaceMetric(row.querySelector(".avg-cell"), player.average === null ? null : Number(player.average).toFixed(1));
         const selectedRank = player.primary_rank;
+        row.querySelector(".primary-rank-cell").dataset.rankSource = data.projection.ranking_label;
         replaceMetric(row.querySelector(".primary-rank-cell"), selectedRank === null ? null : `#${Number(selectedRank).toFixed(1)}`, data.projection.ranking_label);
         replaceMetric(row.querySelector(".mfl-rank-cell"), player.mfl_rank === null ? null : `#${Number(player.mfl_rank).toFixed(1)}`);
         replaceMetric(row.querySelector(".fantasypros-rank-cell"), player.fantasypros_rank === null ? null : `#${Number(player.fantasypros_rank).toFixed(1)}`);
@@ -1161,48 +1197,99 @@
     updateLineupCount();
   }
 
-  const refreshSeconds = Number(document.body.dataset.liveRefresh || 0);
   if (document.body.dataset.liveWindow) {
-    let remaining = refreshSeconds;
-    const countdown = document.querySelector("#refresh-countdown");
-    const status = document.querySelector('#refresh-status');
-    let timer = null;
-    let wake = null;
-    let checking = false;
-    const busy = () => document.hidden || document.querySelector('#points-card[open], .team-points-breakdown[open], #player-card[open]');
-    const scheduleKickoff = timestamp => {
-      clearTimeout(wake);
-      if (!timestamp) return;
-      const delay = Number(timestamp) * 1000 + 60000 - Date.now();
-      if (delay > 0 && delay < 2147483647) wake = setTimeout(checkWindow, delay);
+    const busy = () => document.hidden || document.querySelector('dialog[open], .team-points-breakdown[open]');
+    let timer, checking = false;
+    const status = () => document.querySelector('#refresh-status');
+    const schedule = (seconds, kickoff) => {
+      clearTimeout(timer);
+      if (seconds > 0) {
+        const tick = () => {
+          const countdown = document.querySelector('#refresh-countdown');
+          if (!busy()) seconds -= 1;
+          if (countdown) countdown.textContent = busy() ? 'paused while reading' : String(seconds);
+          if (seconds <= 0) checkWindow();
+          else timer = setTimeout(tick, 1000);
+        };
+        timer = setTimeout(tick, 1000);
+      } else if (kickoff) {
+        const delay = Number(kickoff) * 1000 + 60000 - Date.now();
+        if (delay > 0 && delay < 2147483647) timer = setTimeout(checkWindow, delay);
+      }
     };
-    const checkWindow = async () => {
+    const playerKey = panel => panel && [panel.dataset.franchise, panel.dataset.scoringPlayer].join(':');
+    async function refreshScores() {
+      const link = document.querySelector('[data-score-refresh]');
+      const response = await fetch(link?.href || location.href, {signal:AbortSignal.timeout(25000), redirect:'error'});
+      if (!response.ok) throw new Error();
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const selector = '.matchup-arena, .league-scoreboard';
+      const arena = document.querySelector(selector);
+      const next = page.querySelector(selector);
+      const nextTracker = next?.querySelector('[data-stat-tracker]');
+      if (!arena || !next || page.querySelector('.error') ||
+          page.body.dataset.liveWindow !== document.body.dataset.liveWindow ||
+          nextTracker?.dataset.trackerKey !== statTracker?.dataset.trackerKey) throw new Error();
+      if (busy()) return schedule(15);
+      const expanded = playerKey(arena.querySelector('.timeline-player.is-expanded'));
+      const active = playerKey(document.activeElement.closest('[data-scoring-player]'));
+      const offset = document.querySelector('.starter-timeline-scroll')?.scrollLeft;
+      const scroll = window.scrollY;
+      const open = [...arena.querySelectorAll('details')].filter(d => d.open).map(d => d.id || d.className);
+      next.querySelectorAll('details').forEach(d => { d.open = open.includes(d.id || d.className); });
+      if (statTracker) nextTracker.replaceWith(statTracker);
+      const oldNote = document.querySelector('[data-score-verification]');
+      const note = page.querySelector('[data-score-verification]');
+      if (oldNote && note) oldNote.replaceWith(note);
+      else if (oldNote) oldNote.remove();
+      const oldGames = document.querySelector('.other-matchups');
+      const games = page.querySelector('.other-matchups');
+      if (oldGames && games) { games.open = oldGames.open; oldGames.replaceWith(games); }
+      for (const part of ['.pulse-score-line', '[data-pulse-open]']) {
+        const original = document.querySelector(part);
+        const updated = page.querySelector(part);
+        if (original && updated) original.replaceChildren(...updated.childNodes);
+      }
+      arena.replaceWith(next);
+      bindImagesAndTimes(next);
+      bindTimeline(next);
+      bindScoring(next);
+      const rail = next.querySelector('.starter-timeline-scroll');
+      if (rail) rail.scrollLeft = offset || 0;
+      for (const panel of next.querySelectorAll('[data-scoring-player]')) {
+        if (playerKey(panel) === expanded && panel.matches('.timeline-player')) {
+          panel.classList.add('is-expanded');
+          panel.setAttribute('aria-expanded','true');
+          if (panel.dataset.gameState === 'upcoming') panel.dispatchEvent(new Event('pointerenter'));
+        }
+        if (playerKey(panel) === active) panel.focus({preventScroll:true});
+      }
+      window.scrollTo({top:scroll,behavior:'instant'});
+      schedule(Number(page.body.dataset.liveRefresh), page.body.dataset.nextKickoff);
+    }
+    async function checkWindow(manual = false) {
       if (checking) return;
-      if (busy()) { wake = setTimeout(checkWindow, 15000); return; }
+      clearTimeout(timer);
+      if (busy()) { timer = setTimeout(checkWindow, 15000); return; }
       checking = true;
       try {
+        if (manual) return await refreshScores();
         const response = await fetch(document.body.dataset.liveWindow, {signal:AbortSignal.timeout(20000)});
-        if (!response.ok) throw new Error('Game status unavailable');
+        if (!response.ok) throw new Error();
         const state = await response.json();
-        if (state.active) { window.location.reload(); return; }
-        clearInterval(timer); timer = null;
-        if (status) status.textContent = state.next_kickoff ? 'Auto-updates paused until the next NFL kickoff.' : 'Auto-updates paused · no NFL game confirmed live.';
-        scheduleKickoff(state.next_kickoff);
+        if (state.active) return await refreshScores();
+        if (status()) status().textContent = state.next_kickoff ? 'Auto-updates paused until the next NFL kickoff.' : 'Auto-updates paused · no NFL game confirmed live.';
+        schedule(0, state.next_kickoff);
       } catch (_) {
-        clearInterval(timer); timer = null;
-        if (status) status.textContent = 'Auto-updates paused · game status unavailable. Refresh manually to retry.';
+        if (status()) status().textContent = 'Refresh unavailable. Earlier scores retained. Refresh manually to retry.';
       } finally { checking = false; }
-    };
-    if (refreshSeconds > 0) timer = window.setInterval(() => {
-      if (busy()) {
-        if (countdown) countdown.textContent = 'paused while reading';
-        return;
-      }
-      remaining -= 1;
-      if (countdown) countdown.textContent = String(Math.max(remaining, 0));
-      if (remaining <= 0) checkWindow();
-    }, 1000);
-    else scheduleKickoff(document.body.dataset.nextKickoff);
+    }
+    document.addEventListener('click', event => {
+      if (!event.target.closest('[data-score-refresh]') || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      checkWindow(true);
+    });
+    schedule(Number(document.body.dataset.liveRefresh), document.body.dataset.nextKickoff);
   }
 
   const rosterSync = document.querySelector("[data-roster-sync-url]");
