@@ -92,6 +92,10 @@
     const total = element('div', 'multi-team-total');
     total.append(element('strong', '', points(team.score)), element('small', '', probability(team.win_probability)));
     header.append(identity, total); panel.append(header);
+    if (team.projected_score != null && (team.playing || team.left)) {
+      panel.append(element('small', '', `${Number(team.projected_score).toFixed(1)} projected finish`));
+    }
+    if (team.projection_note) panel.append(element('small', '', team.projection_note));
     const counts = element('div', 'multi-team-counts');
     counts.append(element('span', 'is-live', `${team.playing} playing`), element('span', 'is-upcoming', `${team.left} left`), element('span', 'is-final', `${team.final} final`));
     panel.append(counts);
@@ -103,7 +107,9 @@
       const copy = element('div');
       copy.append(element('strong', '', player.name), element('small', '', `${player.position || '—'} · ${player.nfl_team || 'FA'} · ${normalized === 'live' ? 'Playing' : normalized === 'final' ? 'Final' : 'Yet to play'}`));
       const score = element('div', 'multi-player-score');
-      score.append(element('strong', '', points(player.score)), element('small', '', player.projection == null ? '— proj' : `${Number(player.projection).toFixed(1)} proj`));
+      score.append(element('strong', '', points(player.score)), element('small', '', player.season_average != null
+        ? `${Number(player.season_average).toFixed(1)} MFL avg`
+        : player.projection == null ? '— proj' : `${Number(player.projection).toFixed(1)} proj`));
       row.append(copy, score); players.append(row);
     });
     if (!team.players.length) players.append(element('li', 'multi-player-empty', 'MFL has not published starters.'));

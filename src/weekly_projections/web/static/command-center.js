@@ -54,7 +54,9 @@
         const copy = element('div');
         copy.append(element('strong', '', player.name), element('small', '', `${player.position || '—'} · ${player.nfl_team || 'FA'} · ${state === 'live' ? 'Playing' : state === 'final' ? 'Final' : 'Yet to play'}`));
         const points = element('div', 'command-live-player-points');
-        points.append(element('strong', '', formatPoints(player.score)), element('small', '', player.projection == null ? '— proj' : `${Number(player.projection).toFixed(1)} proj`));
+        points.append(element('strong', '', formatPoints(player.score)), element('small', '', player.season_average != null
+          ? `${Number(player.season_average).toFixed(1)} MFL avg`
+          : player.projection == null ? '— proj' : `${Number(player.projection).toFixed(1)} proj`));
         row.append(copy, points); players.append(row);
       });
       if (!team.players.length) players.append(element('li', 'command-live-empty', 'MFL has not published this team’s starters.'));
@@ -164,8 +166,9 @@
     if (data.win_probability != null) { const track = element('i'); const fill = element('b'); fill.style.width = `${Math.max(0, Math.min(100, Number(data.win_probability)))}%`; track.append(fill); chance.append(track); }
     const gameCounts = element('div', 'command-game-counts'); [['playing', data.playing], ['left', data.left], ['final', data.final]].forEach(([label,value]) => gameCounts.append(element('span', '', `${value} ${label}`)));
     matchup.append(scoreHead, scoreLine, projection, chance);
+    for (const note of data.projection_notes || []) matchup.append(element('small', '', note));
     if (data.game_state !== 'Unavailable') matchup.append(gameCounts);
-    matchup.append(element('small', '', reportLabel('Scores', data.reports?.scores)));
+    matchup.append(element('small', 'score-verification', reportLabel('Scores', data.reports?.scores)));
     const oldScore = body.querySelector('.command-score');
     if (oldScore) oldScore.replaceWith(matchup);
     else body.append(matchup);
@@ -224,7 +227,7 @@
       } catch (_) {
         incomplete = true;
         data.reports.scores = {...data.reports.scores, stale:true};
-        card.querySelector('.command-score > small').textContent = 'Refresh failed · showing previous scores';
+        card.querySelector('.score-verification').textContent = 'Refresh failed · showing previous scores';
       }
     }
     applyFilter();

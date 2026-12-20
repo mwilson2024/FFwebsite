@@ -368,6 +368,11 @@ class LivePlayerView:
     status: str
     game_seconds_remaining: int
     projection: float | None = None
+    season_average: float | None = None
+
+    @property
+    def forecast_points(self) -> float | None:
+        return self.projection if self.projection is not None else self.season_average
 
     @property
     def is_starter(self) -> bool:
@@ -403,6 +408,19 @@ class LiveTeamView:
     @property
     def starters_left(self):
         return sum(player.game_seconds_remaining >= 3600 for player in self.starters)
+
+    @property
+    def projected_finish(self) -> float | None:
+        return _projected_live_finish(self)
+
+    @property
+    def projection_note(self) -> str:
+        remaining = [item for item in self.starters if item.game_seconds_remaining > 0]
+        missing = [item.player.name for item in remaining if item.forecast_points is None]
+        if missing:
+            return "Missing MFL data for " + " · ".join(missing)
+        averages = [item.player.name for item in remaining if item.season_average is not None]
+        return "Using MFL season avg for " + " · ".join(averages) if averages else ""
 
     @property
     def starter_points(self):
@@ -482,10 +500,11 @@ class HeadToHeadView:
                     fraction = 1.0
                 if not fraction:
                     continue
-                if item.projection is None or not math.isfinite(item.projection):
+                points = item.forecast_points
+                if points is None or not math.isfinite(points):
                     return None
-                total += item.projection * fraction
-                variance += (max(abs(item.projection), 3.0) * .65) ** 2 * fraction
+                total += points * fraction
+                variance += (max(abs(points), 3.0) * .65) ** 2 * fraction
             expected.append(total)
         if variance <= 0:
             return None
@@ -690,9 +709,10 @@ def _projected_live_finish(team: LiveTeamView | None) -> float | None:
         remaining = min(1.0, max(0.0, player.game_seconds_remaining / 3600))
         if not remaining:
             continue
-        if player.projection is None or not math.isfinite(player.projection):
+        points = player.forecast_points
+        if points is None or not math.isfinite(points):
             return None
-        total += player.projection * remaining
+        total += points * remaining
     return round(total, 2)
 
 
@@ -705,7 +725,8 @@ def _live_team_payload(team: LiveTeamView | None, own_franchise_id: str = "") ->
         "name": team.name,
         "is_own": bool(own_id and team.franchise_id.zfill(4) == own_id),
         "score": round(float(team.score), 2),
-        "projected_score": _projected_live_finish(team),
+        "projected_score": team.projected_finish,
+        "projection_note": team.projection_note,
         "playing": team.starters_playing,
         "left": team.starters_left,
         "final": max(0, len(team.starters) - team.starters_playing - team.starters_left),
@@ -720,6 +741,7 @@ def _live_team_payload(team: LiveTeamView | None, own_franchise_id: str = "") ->
                 if player.projection is not None and math.isfinite(player.projection)
                 else None
             ),
+            **({"season_average": player.season_average} if player.season_average is not None else {}),
             "game_state": player.game_state,
         } for player in team.starters],
     }
@@ -4810,6 +4832,68 @@ def _score_week(requested: int | None, remembered: int | None, current: int) -> 
     return requested if requested is not None else max(current, remembered or current)
 
 
+def _matchup_projection_inputs(client, current, live, week, current_week, read):
+    """Keep weekly projections separate from league-scored season averages."""
+    def report_failure(event, error):
+        if current is None:
+            log_error(event, error)
+        else:
+            _log_provider_error_once(current, client.config.league_id, event, error)
+
+    try:
+        weekly = read(
+            f"projections:{week}", lambda: client.projected_scores(week=week),
+            ttl=_PROJECTIONS_TTL, stale_ttl=86400,
+        )
+    except MFLApiError as error:
+        report_failure("matchup_projections_unavailable", error)
+        return {}, {}
+
+    # Work on a copy. A matchup estimate must never enter the shared weekly
+    # projections used by the lineup optimizer or projection accuracy reports.
+    projections = {pid: value for pid, value in weekly.items()
+                   if value is not None and math.isfinite(value)}
+    if week != current_week:
+        return projections, {}
+
+    # One request for the entire league, even when Multi-view renders every game.
+    missing = sorted({
+        item.player_id for match in live.matchups for team in match.franchises
+        for item in team.players if item.status.casefold() in {"starter", "s"}
+        and item.game_seconds_remaining > 0 and item.player_id not in projections
+    })
+    if not missing:
+        return projections, {}
+
+    def fetch_missing():
+        try:
+            return client.projected_scores(week=week, player_ids=missing[:128])
+        except MFLRateLimitError:
+            raise
+        except MFLApiError as error:
+            report_failure("matchup_starter_projections_unavailable", error)
+            return {}
+
+    try:
+        extra = read(f"starter-projections:{week}", fetch_missing, ttl=_PROJECTIONS_TTL, stale_ttl=86400)
+        for pid in missing:
+            value = extra.get(pid)
+            if value is not None and math.isfinite(value):
+                projections[pid] = value
+        uncovered = [pid for pid in missing if pid not in projections]
+        if not uncovered or not hasattr(client, "player_scores"):
+            return projections, {}
+        averages = read(
+            "player-scores:avg", lambda: client.player_scores(period="AVG"),
+            ttl=_seconds_until_daily_refresh(), stale_ttl=86400,
+        )
+        return projections, {pid: averages[pid] for pid in uncovered
+                             if averages.get(pid) is not None and math.isfinite(averages[pid])}
+    except MFLApiError as error:
+        report_failure("matchup_projection_recovery_unavailable", error)
+        return projections, {}
+
+
 def _load_live_scoring_week(
     client: MFLClient,
     *,
@@ -4817,7 +4901,6 @@ def _load_live_scoring_week(
     matchup_index: int | None = None,
     matchup_teams: str = "",
     current: BrowserSession | None = None,
-    include_reference: bool = True,
     remembered_week: int | None = None,
 ) -> tuple[int, int, MFLLiveScoring, dict[str, str], HeadToHeadView | None]:
     def read(label, loader, *, ttl=60, stale_ttl=900, verification=None):
@@ -4883,31 +4966,7 @@ def _load_live_scoring_week(
         focused_matchup = live.matchups[matchup_index]
     if focused_matchup is None:
         focused_matchup = live.matchups[0] if live.matchups else None
-    focused_players = [
-        catalog.get(item.player_id, MFLPlayer(id=item.player_id, name=item.player_id))
-        for franchise in (focused_matchup.franchises if focused_matchup else ())
-        for item in franchise.players
-    ]
-    player_ids = {player.id for player in focused_players}
-    try:
-        all_projections = read(
-            f"projections:{week}", lambda: client.projected_scores(week=week),
-            ttl=300, stale_ttl=86400,
-        )
-        mfl_projections = {player_id: all_projections[player_id] for player_id in player_ids if player_id in all_projections}
-    except MFLApiError:
-        mfl_projections = {}
-    projections = (
-        projection_blend(
-            focused_players,
-            year=client.config.year,
-            week=week,
-            mfl_scores=mfl_projections,
-            session=client.session,
-        ).scores
-        if include_reference
-        else mfl_projections
-    )
+    projections, averages = _matchup_projection_inputs(client, current, live, week, current_week, read)
     teams: list[LiveTeamView] = []
     for franchise in (focused_matchup.franchises if focused_matchup else ()):
         players = [
@@ -4919,6 +4978,7 @@ def _load_live_scoring_week(
                 status=item.status,
                 game_seconds_remaining=item.game_seconds_remaining,
                 projection=projections.get(item.player_id),
+                season_average=averages.get(item.player_id) if item.status.casefold() in {"starter", "s"} else None,
             )
             for item in franchise.players
         ]
@@ -5697,7 +5757,7 @@ def _command_score_payload(
     current: BrowserSession, selected: MFLLeague, client: MFLClient, week: int,
 ) -> dict:
     week, current_week, _, _, matchup = _load_live_scoring_week(
-        client, requested_week=week, current=current, include_reference=False,
+        client, requested_week=week, current=current,
     )
     own_team = next(
         (team for team in (matchup.teams if matchup else ())
@@ -5745,6 +5805,8 @@ def _command_score_payload(
         "game_state": game_state,
         "projected_score": _projected_live_finish(own_team),
         "opponent_projected_score": _projected_live_finish(opponent),
+        "projection_notes": [team.projection_note for team in (own_team, opponent)
+                             if team and team.projection_note],
         "win_probability_change": win_probability_change,
         "win_probability_opening": win_probability_opening,
         "playing": own_team.starters_playing if own_team else 0,
@@ -7890,13 +7952,13 @@ def hub_section(
                 raise ValueError("MFL has not published the current scoring week.")
             requested_week = _home_matchup_week(current_week, view)
             week, _, _, _, matchup = _load_live_scoring_week(
-                client, requested_week=requested_week, current=current, include_reference=False,
+                client, requested_week=requested_week, current=current,
             )
             own = selected.franchise_id.zfill(4)
             if (not matchup or not any(team.franchise_id.zfill(4) == own for team in matchup.teams)) \
                     and requested_week != current_week and view != "previous":
                 week, _, _, _, matchup = _load_live_scoring_week(
-                    client, requested_week=current_week, current=current, include_reference=False,
+                    client, requested_week=current_week, current=current,
                 )
             if not matchup or not any(team.franchise_id.zfill(4) == own for team in matchup.teams):
                 raise ValueError("MFL has no current matchup for your team.")
@@ -8725,7 +8787,7 @@ def multi_scores_league(request: Request, league_id: str, week: int | None = Non
     client = _client(current, selected)
     try:
         selected_week, current_week, live, _, _ = _load_live_scoring_week(
-            client, requested_week=week, current=current, include_reference=False,
+            client, requested_week=week, current=current,
         )
         score_verification = getattr(client, "score_verification", None)
         refresh = _score_refresh_window(client, selected_week, current_week)
@@ -8733,7 +8795,7 @@ def multi_scores_league(request: Request, league_id: str, week: int | None = Non
         for index in range(len(live.matchups)):
             _, _, _, _, view = _load_live_scoring_week(
                 client, requested_week=selected_week, matchup_index=index,
-                current=current, include_reference=False,
+                current=current,
             )
             if view is None:
                 continue

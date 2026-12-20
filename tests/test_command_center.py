@@ -209,7 +209,7 @@ def test_command_center_client_renders_both_live_team_panels():
     assert ".chance-change.is-up" in styles and ".chance-change.is-down" in styles
     assert "/static/command-center-live.css?v=3" in template
     assert "/static/command-center-polish.css?v=20261208-responsive-review" in template
-    assert "/static/command-center.js?v=live-board-1" in template
+    assert "/static/command-center.js?v=matchup-projections-2" in template
     assert "Tuesday starter injury roundup" in template
     assert "fetch('/api/command-center/injuries'" in script
     assert 'data-command-overview-filter="action"' in template
@@ -227,8 +227,8 @@ def test_command_center_score_refresh_only_loads_the_selected_matchup(monkeypatc
     client = _session(monkeypatch)
     calls = []
 
-    def scores(mfl, *, requested_week, current, include_reference):
-        calls.append((requested_week, include_reference))
+    def scores(mfl, *, requested_week, current):
+        calls.append(requested_week)
         points = 7.5 * len(calls)
         mfl.score_verification = {"state": "checked", "checked_at": 123, "stale": False}
         mfl.live_refresh_state = {"active": True, "next_kickoff": 2000000000}
@@ -264,4 +264,4 @@ def test_command_center_score_refresh_only_loads_the_selected_matchup(monkeypatc
     assert client.get(url + "?week=19").status_code == 400
     assert client.get("/api/command-center/other/scores?week=3").status_code == 404
     assert TestClient(web.app).get(url + "?week=3").status_code == 401
-    assert calls == [(3, False), (3, False), (2, False)]
+    assert calls == [3, 3, 2]

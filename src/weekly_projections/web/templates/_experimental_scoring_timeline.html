@@ -32,7 +32,7 @@
               <progress class="timeline-player-progress" max="100" value="{{ entry.progress }}" aria-label="{{ entry.progress|round }} percent of game completed">{{ entry.progress|round }}%</progress>
               <span class="timeline-player-popover" role="status">
                 <b>{{ player.name }}</b><small>{{ player.position }} · {{ player.team }}{% if entry.opponent %} · {{ entry.opponent }}{% endif %}</small>
-                <span>{{ entry.kickoff_label }} · {{ item.game_state }} · {{ '%.2f'|format(item.score) }} pts{% if item.projection is not none %} · {{ '%.1f'|format(item.projection) }} proj{% endif %}</span>
+                <span>{{ entry.kickoff_label }} · {{ item.game_state }} · {{ '%.2f'|format(item.score) }} pts{% if item.projection is not none %} · {{ '%.1f'|format(item.projection) }} proj{% elif item.season_average is not none %} · {{ '%.1f'|format(item.season_average) }} MFL avg{% endif %}</span>
                 <span class="timeline-stat-lines" data-timeline-stats>Hover or tap to load the stat line.</span>
               </span>
             </button>

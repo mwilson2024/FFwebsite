@@ -45,8 +45,14 @@
           <strong class="arena-total">{{ '%.2f'|format(team.score) }}</strong>
           <span class="win-probability">{% if forecast %}{% set chance = forecast.percentages[loop.index0] %}{% if chance is none %}Tie{% elif forecast.final %}{{ 'Won · 100.00%' if chance == 100 else 'Lost · 0.00%' }}{% else %}{{ '%.2f'|format(chance) }}% estimated win{% endif %}{% else %}Win estimate unavailable{% endif %}</span>
           {% set starters = team.players|selectattr('is_starter')|list %}
-          {% set projected = starters|selectattr('projection','ne',none)|list %}
-          <span class="arena-projection">{% if projected|length == starters|length and starters %}{{ '%.1f'|format(projected|sum(attribute='projection')) }} projected{% else %}Projection incomplete{% endif %}</span>
+          {% set finish = team.projected_finish %}
+          <span class="arena-projection">
+            {% if forecast and forecast.final %}Final
+            {% elif finish is not none %}{{ '%.1f'|format(finish) }} projected finish
+            {% elif not starters %}No starters reported
+            {% else %}Projected finish unavailable{% endif %}
+          </span>
+          {% if team.projection_note %}<span class="arena-projection">{{ team.projection_note }}</span>{% endif %}
           <div class="starter-status-counts" aria-label="Starter game status">
             <span class="game-status-badge live">{{ team.starters_playing }} playing</span>
             <span class="game-status-badge upcoming">{{ team.starters_left }} yet to play</span>
@@ -94,7 +100,7 @@
       </section>{% endif %}
       {% endif %}
       {% include '_matchup_history.html' %}
-      <details class="forecast-method"><summary>About the win estimate</summary><p>A rough, uncalibrated estimate from current MFL points, league-scored projections and game time remaining. It assumes independent player outcomes with a 65% projection-based spread. Missing starters or projections can make it unavailable; it is not MFL’s official probability.</p></details>
+      <details class="forecast-method"><summary>About the win estimate</summary><p>Projected finish adds points already scored to each starter’s remaining share of their MFL projection. For a missing current-week projection, we use the player’s MFL season average when available and flag it above. The win estimate assumes independent player outcomes with a 65% spread. Missing starters or missing scoring data can prevent an estimate.</p></details>
       <footer class="scoring-attribution">Scores and projections use this league’s MFL scoring rules.<span id="refresh-status">{% if refresh_seconds %}Live · updates in <b id="refresh-countdown">{{ refresh_seconds }}</b>s{% elif next_kickoff %}Auto-updates paused until the next NFL kickoff.{% else %}Auto-updates paused · no NFL game confirmed live.{% endif %}</span><a data-score-refresh href="/scores?league={{ league.id }}&week={{ week }}&view={{ score_view }}{% if viewed_matchup is not none and viewed_matchup is defined %}&matchup={{ viewed_matchup }}{% endif %}">Refresh now</a></footer>
     </section>
     {% endif %}
