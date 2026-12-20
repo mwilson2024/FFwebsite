@@ -209,7 +209,7 @@ def test_command_center_client_renders_both_live_team_panels():
     assert ".chance-change.is-up" in styles and ".chance-change.is-down" in styles
     assert "/static/command-center-live.css?v=3" in template
     assert "/static/command-center-polish.css?v=20261208-responsive-review" in template
-    assert "/static/command-center.js?v=20261214-pass2" in template
+    assert "/static/command-center.js?v=live-board-1" in template
     assert "Tuesday starter injury roundup" in template
     assert "fetch('/api/command-center/injuries'" in script
     assert 'data-command-overview-filter="action"' in template
@@ -221,3 +221,47 @@ def test_command_center_client_renders_both_live_team_panels():
     assert 'button[data-command-overview-filter="action"]' in polish
     assert "html[data-theme] .command-overview button" in polish
     assert "html[data-theme] .command-toolbar button.active" in polish
+
+
+def test_command_center_score_refresh_only_loads_the_selected_matchup(monkeypatch):
+    client = _session(monkeypatch)
+    calls = []
+
+    def scores(mfl, *, requested_week, current, include_reference):
+        calls.append((requested_week, include_reference))
+        points = 7.5 * len(calls)
+        mfl.score_verification = {"state": "checked", "checked_at": 123, "stale": False}
+        mfl.live_refresh_state = {"active": True, "next_kickoff": 2000000000}
+        starter = web.LivePlayerView(MFLPlayer("1", "Starter", "QB", "DET"), points, "starter", 900, 20.0)
+        rival = web.LivePlayerView(MFLPlayer("2", "Rival", "QB", "GB"), 10, "starter", 900, 18.0)
+        view = web.HeadToHeadView((
+            web.LiveTeamView("0001", "Mine", points, True, 0, 1, (starter,)),
+            web.LiveTeamView("0002", "Theirs", 10, False, 0, 1, (rival,)),
+        ), requested_week, 3, MFLLineupSettings(1, (MFLLineupRule("QB", 1, 1),)))
+        return requested_week, 3, None, {}, view
+
+    monkeypatch.setattr(web, "_load_live_scoring_week", scores)
+    initial = client.get("/api/command-center").json()["leagues"][0]
+    assert initial["refresh_active"] and initial["score"] == 7.5
+
+    def unrelated(*args, **kwargs):
+        raise AssertionError("Unexpected non-score read during score refresh")
+
+    monkeypatch.setattr(web, "_load_insights", unrelated)
+    monkeypatch.setattr(CommandClient, "league_standings", unrelated)
+    monkeypatch.setattr(CommandClient, "pending_trades", unrelated)
+    monkeypatch.setattr(CommandClient, "pending_waivers", unrelated)
+    url = "/api/command-center/league/scores"
+    live = client.get(url + "?week=3").json()
+    assert live["refresh_active"] and live["next_kickoff"] == 2000000000
+    assert live["score"] == live["live_teams"][0]["players"][0]["score"] == 15
+    assert live["opponent_score"] == 10 and live["win_probability"] is not None
+    assert live["reports"]["scores"]["state"] == "checked"
+    assert "lineup" not in live and "alerts" not in live
+    past = client.get(url + "?week=2").json()
+    assert not past["refresh_active"] and past["next_kickoff"] is None
+    assert past["game_state"] == "Final"
+    assert client.get(url + "?week=19").status_code == 400
+    assert client.get("/api/command-center/other/scores?week=3").status_code == 404
+    assert TestClient(web.app).get(url + "?week=3").status_code == 401
+    assert calls == [(3, False), (3, False), (2, False)]

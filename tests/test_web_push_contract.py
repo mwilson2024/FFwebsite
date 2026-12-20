@@ -67,8 +67,11 @@ def test_multi_scores_loads_leagues_sequentially_and_pauses_hidden_tabs():
     )
     assert "for (const league of leagues)" in script
     assert "Promise.all" not in script
-    assert "document.hidden" in script and "visibilitychange" in script
-    assert "window.setTimeout(loadAll, 60000)" in script
+    scheduler = (ROOT / "src/weekly_projections/web/static/score-refresh.js").read_text(encoding="utf-8")
+    assert "window.createScoreRefresh(loadAll" in script
+    assert "document.hidden" in scheduler and "visibilitychange" in scheduler
+    assert "Date.now() + 60000" in scheduler
+    assert template.index("score-refresh.js") < template.index("multi-scores.js")
     assert "data-multi-scope=\"mine\"" in template
     assert "data-multi-scope=\"following\"" in template
     assert "data-multi-scope=\"all\"" in template

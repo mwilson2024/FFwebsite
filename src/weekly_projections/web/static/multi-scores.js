@@ -17,8 +17,6 @@
   };
   const followed = loadFollowed();
   let scope = 'mine';
-  let loading = false;
-  let timer = 0;
 
   const text = value => document.createTextNode(String(value));
   const element = (tag, className = '', value = '') => {
@@ -117,6 +115,11 @@
     const state = container.querySelector(':scope > header > span');
     const body = container.querySelector('.multi-score-matchups');
     const expanded = new Set([...body.querySelectorAll('details[open]')].map(item => item.dataset.game));
+    if (data.error && body.querySelector('[data-multi-matchup]')) {
+      container.classList.add('has-error');
+      state.textContent = 'Refresh failed · showing previous scores';
+      return;
+    }
     body.replaceChildren();
     if (data.error) {
       container.classList.add('has-error');
@@ -166,49 +169,30 @@
     if (!data.matchups.length) body.append(element('p', 'multi-score-error', 'MFL has not published matchups for this week.'));
   };
 
-  const loadAll = async () => {
-    if (loading) return;
-    loading = true;
-    clearTimeout(timer);
-    refresh.disabled = true;
+  const loadAll = async paused => {
+    const rows = [];
     let live = 0;
-    let loaded = 0;
     let incomplete = false;
-    let refreshActive = false;
-    let nextKickoff = Infinity;
     for (const league of leagues) {
-      if (document.hidden) break;
+      if (paused()) break;
       try {
         const response = await fetch(`/api/multi-scores/${encodeURIComponent(league.dataset.multiLeague)}${weekQuery}`, {
           headers:{'Accept':'application/json'}, signal:AbortSignal.timeout(30000)
         });
         const data = await response.json();
-        if (!response.ok && !data.error) data.error = 'This league could not refresh.';
+        if (!response.ok || data.error) throw new Error();
         renderLeague(league, data);
-        if (data.error || data.verification?.stale) incomplete = true;
+        rows.push(data);
+        if (data.verification?.stale) incomplete = true;
         else live += data.matchups.filter(matchup => matchup.game_state === 'Live').length;
-        refreshActive ||= Boolean(data.refresh_active);
-        if (data.next_kickoff > Date.now() / 1000) nextKickoff = Math.min(nextKickoff, data.next_kickoff);
       } catch (_) {
         incomplete = true;
         renderLeague(league, {error:'This league could not refresh.'});
       }
-      loaded += 1;
-      status.textContent = `Loaded ${loaded} of ${leagues.length}`;
       applyScope();
     }
-    liveCount.textContent = incomplete || loaded < leagues.length ? (live ? `${live}+` : '—') : String(live);
-    status.textContent = document.hidden ? 'Refresh paused while this tab is hidden'
-      : incomplete ? 'Some scores could not be verified' : 'Check times by league';
-    loading = false;
-    refresh.disabled = false;
-    applyScope();
-    if (document.hidden) return;
-    if (refreshActive) timer = window.setTimeout(loadAll, 60000);
-    else if (Number.isFinite(nextKickoff)) {
-      const delay = nextKickoff * 1000 - Date.now() + 15000;
-      if (delay < 2147483647) timer = window.setTimeout(loadAll, Math.max(1000, delay));
-    }
+    liveCount.textContent = incomplete || rows.length < leagues.length ? (live ? `${live}+` : '—') : String(live);
+    return {rows, incomplete};
   };
 
   document.querySelectorAll('[data-multi-scope]').forEach(button => button.addEventListener('click', () => {
@@ -220,10 +204,5 @@
     });
     applyScope();
   }));
-  refresh.addEventListener('click', loadAll);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) clearTimeout(timer);
-    else if (!loading) loadAll();
-  });
-  loadAll();
+  window.createScoreRefresh(loadAll, refresh, status).run();
 })();

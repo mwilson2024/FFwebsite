@@ -90,7 +90,7 @@ def test_other_matchup_selection_loads_its_players_and_keeps_week(monkeypatch):
     multi_page = client.get('/scores?league=1&view=multi')
     assert multi_page.status_code == 200
     assert 'Multi-league live scores' in multi_page.text
-    assert '/static/multi-scores.js?v=20261214-pass3' in multi_page.text
+    assert '/static/multi-scores.js?v=live-board-1' in multi_page.text
     prior = client.get('/scores?league=1&view=multi&week=1&matchup=1')
     assert 'data-score-week="1"' in prior.text
     assert 'week=1&amp;view=matchup&amp;matchup=1' in prior.text
@@ -138,3 +138,20 @@ def test_selected_team_uses_public_read_without_credentials_then_authenticated_f
     monkeypatch.setattr('weekly_projections.mfl.client.requests.get',private)
     monkeypatch.setattr(client,'export',lambda *a,**k:{'rosters':{'franchise':{'id':'0002','player':{'id':'202'}}}})
     assert client.franchise_roster('0002') == {'202'}
+
+
+def test_live_refresh_supersedes_a_pregame_score_cache():
+    current = web.BrowserSession("demo", 2026, [MFLLeague("1", "0001", "League")], "csrf")
+    key = "2026:1:report:live-scoring:3"
+    calls = []
+
+    def read_score(ttl):
+        return web._cached_session_read(
+            current, "1", "live-scoring:3", lambda: calls.append(1) or len(calls), ttl=ttl,
+        )
+
+    assert read_score(86400) == 1
+    current.cache_observed_at[key] -= 600
+    assert read_score(30) == 2
+    assert read_score(30) == 2
+    assert len(calls) == 2

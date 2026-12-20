@@ -135,7 +135,10 @@
         const row = await response.json();
         if (row.league_id !== id) throw new Error();
         if (queueOnly) renderQueue(card, row);
-        else render(card, row);
+        else {
+          render(card, row);
+          refreshScores.schedule([...boardData.values()], boardData.size < cards.length);
+        }
       } catch (_) {
         button.disabled = false;
         button.textContent = 'Check failed · Retry';
@@ -143,6 +146,92 @@
     });
     return button;
   };
+  const renderScores = (body, data) => {
+    const matchup = element('section', 'command-score');
+    const scoreHead = element('div', 'command-score-head'); scoreHead.append(element('span', '', data.team || 'Your team'), element('span', '', data.opponent));
+    const scoreLine = element('div', 'command-score-line'); scoreLine.append(element('strong', '', formatPoints(data.score)), element('span', '', 'vs'), element('strong', '', formatPoints(data.opponent_score)));
+    const projection = element('p', 'command-projected', data.projected_score == null || data.opponent_projected_score == null ? 'Projected finish unavailable' : `Projected finish ${formatPoints(data.projected_score)} – ${formatPoints(data.opponent_projected_score)}`);
+    const chanceLabel = data.win_probability == null ? 'Win estimate unavailable' : `${Number(data.win_probability).toFixed(2)}% estimated win`;
+    const chance = element('div', 'command-chance');
+    const chanceCopy = element('div', 'command-chance-copy'); chanceCopy.append(element('span', '', chanceLabel));
+    if (data.win_probability_change != null) {
+      const movement = Number(data.win_probability_change);
+      const direction = movement > 0 ? 'up' : movement < 0 ? 'down' : 'even';
+      const marker = movement > 0 ? '▲' : movement < 0 ? '▼' : '•';
+      chanceCopy.append(element('small', `chance-change is-${direction}`, `${marker} ${movement > 0 ? '+' : ''}${movement.toFixed(2)} pts from opening`));
+    }
+    chance.append(chanceCopy);
+    if (data.win_probability != null) { const track = element('i'); const fill = element('b'); fill.style.width = `${Math.max(0, Math.min(100, Number(data.win_probability)))}%`; track.append(fill); chance.append(track); }
+    const gameCounts = element('div', 'command-game-counts'); [['playing', data.playing], ['left', data.left], ['final', data.final]].forEach(([label,value]) => gameCounts.append(element('span', '', `${value} ${label}`)));
+    matchup.append(scoreHead, scoreLine, projection, chance);
+    if (data.game_state !== 'Unavailable') matchup.append(gameCounts);
+    matchup.append(element('small', '', reportLabel('Scores', data.reports?.scores)));
+    const oldScore = body.querySelector('.command-score');
+    if (oldScore) oldScore.replaceWith(matchup);
+    else body.append(matchup);
+    const details = body.querySelector('[data-live-starters]');
+    const liveBoxscore = renderLiveBoxscore(data);
+    if (!liveBoxscore) details?.remove();
+    else if (details) details.querySelector('.command-live-boxscore').replaceWith(liveBoxscore);
+    else {
+      const players = element('details', 'command-disclosure');
+      players.dataset.liveStarters = '';
+      players.append(element('summary', '', 'Live starters and points'), liveBoxscore);
+      matchup.after(players);
+    }
+  };
+
+  const updateScores = (card, data) => {
+    const live = data.game_state === 'Live';
+    card.dataset.live = String(live);
+    card.querySelector('.game-state').textContent = `${data.game_state} · Week ${data.week}`;
+    const action = card.querySelector('[data-matchup-link]');
+    if (action) action.textContent = live ? 'Follow live scoring' : 'View matchup';
+    if (data.priority_rank <= 2) {
+      data.priority = live ? 'Live' : 'Ready';
+      data.priority_rank = live ? 2 : 1;
+      const pill = card.querySelector('.load-state');
+      for (const item of [card, pill]) {
+        item.classList.toggle('priority-live', live);
+        item.classList.toggle('priority-ready', !live);
+      }
+      pill.textContent = !live && card.dataset.commandCategory === 'action' ? 'Check lineup' : data.priority;
+      card.style.order = String(-data.priority_rank);
+    }
+    renderScores(card.querySelector('.command-body'), data);
+  };
+
+  const refreshButton = document.querySelector('#command-score-refresh');
+  const refreshScores = window.createScoreRefresh(async paused => {
+    const rows = [];
+    let incomplete = false;
+    for (const card of cards) {
+      if (paused()) break;
+      const id = card.dataset.commandLeague;
+      const data = boardData.get(id);
+      if (!data) { incomplete = true; continue; }
+      try {
+        const response = await fetch(`/api/command-center/${encodeURIComponent(id)}/scores?week=${data.week}`, {
+          headers:{'Accept':'application/json'}, signal:AbortSignal.timeout(30000)
+        });
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (result.league_id !== id || result.week !== data.week) throw new Error();
+        rows.push(result);
+        if (!usable(result.reports?.scores)) incomplete = true;
+        Object.assign(data, result, {reports:{...data.reports, ...result.reports}});
+        updateScores(card, data);
+      } catch (_) {
+        incomplete = true;
+        data.reports.scores = {...data.reports.scores, stale:true};
+        card.querySelector('.command-score > small').textContent = 'Refresh failed · showing previous scores';
+      }
+    }
+    applyFilter();
+    updateSummary();
+    return {rows, incomplete};
+  }, refreshButton, document.querySelector('#command-score-status'));
+
   const render = (card, data) => {
     card.classList.remove('loading');
     const content = card.querySelector('.command-skeleton, .command-load-error, .command-body');
@@ -184,36 +273,12 @@
       priority = link('Continue a saved review', reviewUrl);
     } else {
       priority = link(data.game_state === 'Live' ? 'Follow live scoring' : 'View matchup', data.links.scores);
+      priority.dataset.matchupLink = '';
     }
     priority.className = 'command-priority';
     body.append(priority);
 
-    const matchup = element('section', 'command-score');
-    const scoreHead = element('div', 'command-score-head'); scoreHead.append(element('span', '', data.team || 'Your team'), element('span', '', data.opponent));
-    const scoreLine = element('div', 'command-score-line'); scoreLine.append(element('strong', '', formatPoints(data.score)), element('span', '', 'vs'), element('strong', '', formatPoints(data.opponent_score)));
-    const projection = element('p', 'command-projected', data.projected_score == null || data.opponent_projected_score == null ? 'Projected finish unavailable' : `Projected finish ${formatPoints(data.projected_score)} – ${formatPoints(data.opponent_projected_score)}`);
-    const chanceLabel = data.win_probability == null ? 'Win estimate unavailable' : `${Number(data.win_probability).toFixed(2)}% estimated win`;
-    const chance = element('div', 'command-chance');
-    const chanceCopy = element('div', 'command-chance-copy'); chanceCopy.append(element('span', '', chanceLabel));
-    if (data.win_probability_change != null) {
-      const movement = Number(data.win_probability_change);
-      const direction = movement > 0 ? 'up' : movement < 0 ? 'down' : 'even';
-      const marker = movement > 0 ? '▲' : movement < 0 ? '▼' : '•';
-      chanceCopy.append(element('small', `chance-change is-${direction}`, `${marker} ${movement > 0 ? '+' : ''}${movement.toFixed(2)} pts from opening`));
-    }
-    chance.append(chanceCopy);
-    if (data.win_probability != null) { const track = element('i'); const fill = element('b'); fill.style.width = `${Math.max(0, Math.min(100, Number(data.win_probability)))}%`; track.append(fill); chance.append(track); }
-    const gameCounts = element('div', 'command-game-counts'); [['playing', data.playing], ['left', data.left], ['final', data.final]].forEach(([label,value]) => gameCounts.append(element('span', '', `${value} ${label}`)));
-    matchup.append(scoreHead, scoreLine, projection, chance);
-    if (data.game_state !== 'Unavailable') matchup.append(gameCounts);
-    matchup.append(element('small', '', reportLabel('Scores', data.reports?.scores)));
-    body.append(matchup);
-    const liveBoxscore = renderLiveBoxscore(data);
-    if (liveBoxscore) {
-      const players = element('details', 'command-disclosure');
-      players.append(element('summary', '', 'Live starters and points'), liveBoxscore);
-      body.append(players);
-    }
+    renderScores(body, data);
 
     const lineup = element('section', 'command-lineup');
     const lineupHead = element('div', 'command-section-title'); lineupHead.append(element('strong', '', 'Lineup health'), link('Manage', data.links.lineup));
@@ -323,6 +388,8 @@
       }));
     }
     coreLoaded = cards.length; updateSummary();
+    refreshButton.disabled = false;
+    refreshScores.schedule([...boardData.values()], boardData.size < cards.length);
 
     fetch('/api/command-center/injuries', {headers:{'Accept':'application/json'}, signal:AbortSignal.timeout(30000)})
       .then(response => { if (!response.ok) throw new Error(); return response.json(); })

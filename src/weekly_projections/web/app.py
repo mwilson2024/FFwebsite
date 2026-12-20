@@ -2590,6 +2590,12 @@ def _cached_session_read(
         now = time.monotonic()
         wall_now = int(time.time())
         cached = current.read_cache.get(cache_key)
+        # A future week may already have a long-lived cached scoreboard.
+        # Once that week goes live, honor the shorter live freshness limit.
+        if cached and label.startswith("live-scoring:") and ttl == 30:
+            observed = current.cache_observed_at.get(cache_key)
+            if observed is not None:
+                cached = (min(cached[0], observed + ttl), cached[1])
         if cached and cached[0] > now:
             cache_telemetry.record("memory_hit")
             return remember(cached[1])
@@ -5679,6 +5685,95 @@ def _safe_command_center_league_payload(
         }
 
 
+def _score_refresh_window(client: MFLClient, week: int, current_week: int) -> dict:
+    state = getattr(client, "live_refresh_state", None) or {}
+    return {
+        "refresh_active": week == current_week and bool(state.get("active")),
+        "next_kickoff": state.get("next_kickoff") if week == current_week else None,
+    }
+
+
+def _command_score_payload(
+    current: BrowserSession, selected: MFLLeague, client: MFLClient, week: int,
+) -> dict:
+    week, current_week, _, _, matchup = _load_live_scoring_week(
+        client, requested_week=week, current=current, include_reference=False,
+    )
+    own_team = next(
+        (team for team in (matchup.teams if matchup else ())
+         if team.franchise_id.zfill(4) == selected.franchise_id.zfill(4)),
+        None,
+    )
+    opponent = next(
+        (team for team in (matchup.teams if matchup else ()) if team is not own_team),
+        None,
+    )
+    chance = None
+    if matchup and matchup.forecast and own_team:
+        own_index = matchup.teams.index(own_team)
+        chance = matchup.forecast["percentages"][own_index]
+    game_state = matchup.game_state if matchup else "Unavailable"
+    win_probability_change = None
+    win_probability_opening = None
+    if game_state == "Live" and matchup and own_team and chance is not None:
+        timeline = _observe_gameday_timeline(current, selected, week, matchup)
+        probability = timeline.get("probability") or ()
+        if probability:
+            field = "left" if matchup.teams.index(own_team) == 0 else "right"
+            win_probability_opening = probability[0].get(field)
+            latest_probability = probability[-1].get(field)
+            if win_probability_opening is not None and latest_probability is not None:
+                win_probability_change = round(
+                    float(latest_probability) - float(win_probability_opening), 2,
+                )
+    live_teams = []
+    if game_state == "Live":
+        live_teams = [
+            payload for payload in (
+                _live_team_payload(own_team, selected.franchise_id),
+                _live_team_payload(opponent, selected.franchise_id),
+            ) if payload is not None
+        ]
+    return {
+        "league_id": selected.id, "week": week,
+        **_score_refresh_window(client, week, current_week),
+        "team": own_team.name if own_team else "Your team",
+        "score": own_team.score if own_team else None,
+        "opponent": opponent.name if opponent else "Matchup unavailable",
+        "opponent_score": opponent.score if opponent else None,
+        "win_probability": chance,
+        "game_state": game_state,
+        "projected_score": _projected_live_finish(own_team),
+        "opponent_projected_score": _projected_live_finish(opponent),
+        "win_probability_change": win_probability_change,
+        "win_probability_opening": win_probability_opening,
+        "playing": own_team.starters_playing if own_team else 0,
+        "left": own_team.starters_left if own_team else 0,
+        "final": max(0, len(own_team.starters) - own_team.starters_playing - own_team.starters_left) if own_team else 0,
+        "live_teams": live_teams,
+        "reports": {
+            "scores": getattr(client, "score_verification", None) if own_team else {"state": "unavailable", "checked_at": None},
+        },
+    }
+
+
+@app.get("/api/command-center/{league_id}/scores")
+def command_center_scores(request: Request, league_id: str, week: int):
+    """Refresh the displayed matchup without rebuilding the league brief."""
+    current = _require_session(request)
+    selected = _league(current, league_id)
+    if not 1 <= week <= 18:
+        raise HTTPException(status_code=400, detail="Choose a valid week")
+    try:
+        return _command_score_payload(current, selected, _client(current, selected), week)
+    except (MFLApiError, ValueError) as error:
+        if isinstance(error, MFLApiError):
+            _log_provider_error_once(current, selected.id, "command_scores_unavailable", error)
+        else:
+            log_error("command_scores_unavailable", error)
+        raise HTTPException(status_code=503, detail="Unable to refresh scores.") from error
+
+
 def _build_command_center_league_payload(
     current: BrowserSession, selected: MFLLeague,
 ) -> dict[str, object]:
@@ -5688,22 +5783,7 @@ def _build_command_center_league_payload(
         )
         week = insight["week"]
         client = _client(current, selected)
-        _, _, _, _, matchup = _load_live_scoring_week(
-            client, requested_week=week, current=current, include_reference=False,
-        )
-        own_team = next(
-            (team for team in (matchup.teams if matchup else ())
-             if team.franchise_id.zfill(4) == selected.franchise_id.zfill(4)),
-            None,
-        )
-        opponent = next(
-            (team for team in (matchup.teams if matchup else ()) if team is not own_team),
-            None,
-        )
-        chance = None
-        if matchup and matchup.forecast and own_team:
-            own_index = matchup.teams.index(own_team)
-            chance = matchup.forecast["percentages"][own_index]
+        scores = _command_score_payload(current, selected, client, week)
         lineup = insight["lineup"]
         settings = insight["settings"]
         open_slots = max(0, settings.starter_count - len(lineup.current_starters))
@@ -5731,28 +5811,7 @@ def _build_command_center_league_payload(
         alerts = [item for item in insight["actions"] if item.get("tone") != "good"]
         danger_count = sum(item["tone"] == "danger" for item in alerts)
         warning_count = sum(item["tone"] == "warning" for item in alerts)
-        game_state = matchup.game_state if matchup else "Unavailable"
-        win_probability_change = None
-        win_probability_opening = None
-        if game_state == "Live" and matchup and own_team and chance is not None:
-            timeline = _observe_gameday_timeline(current, selected, week, matchup)
-            probability = timeline.get("probability") or ()
-            if probability:
-                field = "left" if matchup.teams.index(own_team) == 0 else "right"
-                win_probability_opening = probability[0].get(field)
-                latest_probability = probability[-1].get(field)
-                if win_probability_opening is not None and latest_probability is not None:
-                    win_probability_change = round(
-                        float(latest_probability) - float(win_probability_opening), 2,
-                    )
-        live_teams = []
-        if game_state == "Live":
-            live_teams = [
-                payload for payload in (
-                    _live_team_payload(own_team, selected.franchise_id),
-                    _live_team_payload(opponent, selected.franchise_id),
-                ) if payload is not None
-            ]
+        game_state = scores["game_state"]
         if open_slots or danger_count:
             priority, priority_rank = "Needs action", 4
         elif warning_count or lineup.projected_gain > .05:
@@ -5766,22 +5825,8 @@ def _build_command_center_league_payload(
         } for operation in reversed(current.operations)
             if operation.league_id == selected.id and operation.status in {"failed", "uncertain"}), None)
         payload = {
-            "league_id": selected.id, "name": selected.name, "week": week,
+            **scores, "name": selected.name,
             "priority": priority, "priority_rank": priority_rank,
-            "team": own_team.name if own_team else "Your team",
-            "score": own_team.score if own_team else None,
-            "opponent": opponent.name if opponent else "Matchup unavailable",
-            "opponent_score": opponent.score if opponent else None,
-            "win_probability": chance,
-            "game_state": game_state,
-            "projected_score": _projected_live_finish(own_team),
-            "opponent_projected_score": _projected_live_finish(opponent),
-            "win_probability_change": win_probability_change,
-            "win_probability_opening": win_probability_opening,
-            "playing": own_team.starters_playing if own_team else 0,
-            "left": own_team.starters_left if own_team else 0,
-            "final": max(0, len(own_team.starters) - own_team.starters_playing - own_team.starters_left) if own_team else 0,
-            "live_teams": live_teams,
             "alerts": [{
                 "tone": item["tone"], "title": item["title"], "detail": item["detail"],
                 "href": item["href"], "label": item.get("label", "Open"),
@@ -5801,7 +5846,7 @@ def _build_command_center_league_payload(
             },
             "watchlist_count": len(current.watchlists.get(selected.id, set())),
             "reports": {
-                "scores": getattr(client, "score_verification", None) if own_team else {"state": "unavailable", "checked_at": None},
+                **scores["reports"],
                 "lineup": insight.get("lineup_verification"),
                 "injuries": insight.get("injury_verification"),
             },
@@ -8683,7 +8728,7 @@ def multi_scores_league(request: Request, league_id: str, week: int | None = Non
             client, requested_week=week, current=current, include_reference=False,
         )
         score_verification = getattr(client, "score_verification", None)
-        refresh = getattr(client, "live_refresh_state", None) or {}
+        refresh = _score_refresh_window(client, selected_week, current_week)
         matchups = []
         for index in range(len(live.matchups)):
             _, _, _, _, view = _load_live_scoring_week(
@@ -8717,8 +8762,7 @@ def multi_scores_league(request: Request, league_id: str, week: int | None = Non
             "current_week": current_week,
             "matchups": matchups,
             "verification": score_verification,
-            "refresh_active": selected_week == current_week and bool(refresh.get("active")),
-            "next_kickoff": refresh.get("next_kickoff") if selected_week == current_week else None,
+            **refresh,
             "live": any(item["game_state"] == "Live" for item in matchups),
             "updated_at": int(time.time()),
         }
