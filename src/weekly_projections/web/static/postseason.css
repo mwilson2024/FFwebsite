@@ -1,0 +1,26 @@
+.postseason { scroll-margin-top: 9rem; }
+.post-rounds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.post-consolation { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.post-round { min-width: 0; }
+.post-round h3 { font-size: .96rem; margin: 0; padding: 12px 0; border-top: 2px solid var(--site-line); }
+.post-current h3 { border-color: var(--site-link); color: var(--site-link); }
+.post-game, .post-wait { display: grid; gap: 8px; border: 1px solid var(--site-line); background: var(--site-bg); padding: 12px; border-radius: 12px; margin: 0 0 10px; }
+.post-mine { border-color: var(--site-link); }
+.post-game header, .post-team { display: flex; gap: 8px; align-items: center; font-size: .9rem; }
+.post-game header { justify-content: space-between; font-size: .78rem; }
+.post-game header, .post-game small, .post-seed, .post-wait { color: var(--site-muted); }
+.post-team strong { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.post-team img { width: 26px; height: 26px; object-fit: contain; border-radius: 5px; }
+.post-seed { font-size: .8rem; min-width: 2em; }
+.post-team b, .post-seed { font-variant-numeric: tabular-nums; }
+.post-team small, .post-winner, .post-award, .post-game a { color: var(--site-link); font-weight: 800; }
+.post-game a { font-size: .82rem; padding: 7px 0; justify-self: start; }
+.post-game a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.post-wait { border-style: dashed; font-size: .88rem; }
+.postseason #toilet-bowl { margin-top: 18px; }
+@media (max-width: 880px) {
+  .post-rounds { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .post-round.post-current { order: -1; }
+  .post-game a { display: flex; align-items: center; min-height: 44px; padding: 0; }
+  .post-game header { flex-wrap: wrap; }
+}

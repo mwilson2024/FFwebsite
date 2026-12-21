@@ -85,6 +85,7 @@ from weekly_projections.waiver_optimizer import WaiverQueue
 from weekly_projections.live_stats import EVENTS, weekly_boxscore, weekly_touchdown_clips, scoring_components
 from weekly_projections.usage_trends import add_verified_recent_scores, player_usage_trends
 from weekly_projections.playoff_scenarios import build_playoff_race, playoff_format
+from weekly_projections.postseason import build_postseason, playoff_mode
 from weekly_projections.recommendations import PlayerRecommendation, build_player_board
 from weekly_projections.defense_streaming import TALENT_SOURCE_URL, TALENT_SOURCE_DATE
 from weekly_projections.weekly_advisory import WeeklyAdvisoryCache, plan_context, weekly_cycle
@@ -1593,7 +1594,8 @@ def _serialize_report_snapshot(label: str, value: object) -> dict | None:
         }
     elif report_type == "schedule" and isinstance(value, (tuple, list)):
         data = [
-            {"week": item.week, "team_ids": list(item.team_ids), "scores": list(item.scores)}
+            {"week": item.week, "team_ids": list(item.team_ids), "scores": list(item.scores),
+             "winner_id": item.winner_id}
             for item in value if isinstance(item, MFLFantasyGame)
         ]
     elif report_type == "lineup-settings" and isinstance(value, MFLLineupSettings):
@@ -1764,6 +1766,7 @@ def _deserialize_report_snapshot(label: str, payload: dict) -> object | None:
                     int(row["week"]),
                     tuple(str(team_id) for team_id in row["team_ids"]),
                     tuple(float(score) if score is not None else None for score in row["scores"]),
+                    row.get("winner_id"),
                 )
                 for row in value
                 if isinstance(row, dict)
@@ -3350,7 +3353,7 @@ def _build_league_intelligence_snapshot(
         (division_id for division_id, _ in details.divisions), field_size=8,
         high_points_override=high_points_override,
     )
-    playoff_rounds = build_projected_playoff_rounds(
+    playoff_rounds = () if high_points_override and current_week >= 15 else build_projected_playoff_rounds(
         seeds, rank_by_team,
         first_playoff_week=details.last_regular_season_week + 1,
     )
@@ -3362,6 +3365,52 @@ def _build_league_intelligence_snapshot(
         "last_results_week": last_results_week,
         "last_week_results": last_week_results,
     }
+
+
+def _league_postseason(current, client, details, standings, schedule, current_week):
+    """Supplement missing playoff schedule rows with the same MFL feed as Scores."""
+    games = list(schedule)
+    board = build_postseason(details, standings, games, current_week)
+    if not board.seeds or not hasattr(client, "live_scoring"):
+        return board
+    def needs_scores(game):
+        return None in game.scores or (game.scores == (0, 0) and not game.winner_id)
+
+    for week in range(15, min(17, current_week) + 1):
+        expected = [item for item in board.games if item.game.week == week]
+        if not any(not item.published or needs_scores(item.game) for item in expected):
+            continue
+        try:
+            live = _cached_session_read(
+                current, client.config.league_id, f"live-scoring:{week}",
+                lambda: client.live_scoring(week=week), ttl=30 if week == current_week else 3600,
+                stale_ttl=120,
+            )
+        except MFLApiError as error:
+            _log_provider_error_once(current, client.config.league_id, "playoff_results_unavailable", error)
+            break
+        if live.week != week:
+            continue
+        for matchup in live.matchups:
+            pair = tuple(team.franchise_id.zfill(4) for team in matchup.franchises)
+            if len(pair) != 2 or not set(pair).issubset(board.seeds):
+                continue
+            existing = next((g for g in games if g.week == week and set(g.team_ids) == set(pair)), None)
+            if existing and not needs_scores(existing):
+                continue
+            scores = tuple(team.score if team.score_reported else None for team in matchup.franchises)
+            if week < current_week and any(team.game_seconds_remaining > 0 for team in matchup.franchises):
+                scores = (None, None)
+            if existing:
+                if None in scores:
+                    continue
+                games.remove(existing)
+                score_by_id = dict(zip(pair, scores))
+                pair = existing.team_ids
+                scores = tuple(score_by_id[tid] for tid in pair)
+            games.append(MFLFantasyGame(week, pair, scores, existing.winner_id if existing else None))
+        board = build_postseason(details, standings, games, current_week)
+    return board
 
 
 def _league_hq(
@@ -3404,6 +3453,7 @@ def _league_hq(
         return dict(cached[1])
     daily_ttl = _seconds_until_daily_refresh()
     needs_intelligence = view in {"overview", "community"}
+    in_playoffs = playoff_mode(current.year, selected.id, current_week)
     standings_label = f"standings:week-{current_week}"
     schedule_label = f"schedule:week-{current_week}"
     standings = read(
@@ -3415,7 +3465,7 @@ def _league_hq(
     schedule = read(
         "schedule", lambda: _cached_session_read(
             current, selected.id, schedule_label, client.fantasy_schedule,
-            ttl=daily_ttl, stale_ttl=_LEAGUE_STATIC_STALE_TTL, shared=True,
+            ttl=min(900, daily_ttl) if in_playoffs else daily_ttl, stale_ttl=_LEAGUE_STATIC_STALE_TTL, shared=True,
         ), (),
     ) if needs_intelligence else ()
     activity = read(
@@ -3482,8 +3532,11 @@ def _league_hq(
     seeds = intelligence["playoff_seeds"]
     playoff_rounds = intelligence["playoff_rounds"]
     playoff_games = list(playoff_rounds[0].games) if playoff_rounds else []
-    playoff_race = None
-    if view == "overview":
+    playoff_race = postseason = None
+    if view == "overview" and in_playoffs:
+        postseason = _league_postseason(current, client, details, standings, schedule, current_week)
+        playoff_rounds, playoff_games = (), []
+    elif view == "overview":
         # Pure local calculation: do not count it as a provider read, persist it,
         # or clear an MFL rate-limit cooldown when the calculation succeeds.
         race_key = f"{current.year}:{selected.id}:derived:playoff-race:v3:" + _league_intelligence_cache_key(details, standings, schedule, current_week)
@@ -3527,6 +3580,8 @@ def _league_hq(
         "playoff_games": playoff_games,
         "playoff_rounds": playoff_rounds,
         "playoff_seeds": seeds,
+        "in_playoffs": in_playoffs,
+        "postseason": postseason,
         "playoff_race": playoff_race,
         "qualification_by_team": {row["id"]: row for row in playoff_race["teams"]} if playoff_race and playoff_race["available"] else {},
         "lineup_what_ifs": tuple(sorted(
@@ -7313,20 +7368,42 @@ def schedule_page(request: Request, league: str):
     client = _client(current, selected)
     weeks: list[dict] = []
     current_week = None
+    in_playoffs = False
+    postseason_games = {}
     error = ""
     try:
         details = _cached_session_read(
             current, selected.id, "details", client.league_details,
             ttl=900, stale_ttl=_LEAGUE_STATIC_STALE_TTL, shared=True,
         )
-        schedule = _cached_session_read(
-            current, selected.id, "schedule", client.fantasy_schedule,
-            ttl=_seconds_until_daily_refresh(), stale_ttl=_LEAGUE_STATIC_STALE_TTL, shared=True,
-        )
         current_week = _cached_current_week(current, client)
+        in_playoffs = playoff_mode(current.year, selected.id, current_week)
+        daily_ttl = _seconds_until_daily_refresh()
+        schedule = _cached_session_read(
+            current, selected.id, f"schedule:week-{current_week}" if in_playoffs else "schedule",
+            client.fantasy_schedule, ttl=min(900, daily_ttl) if in_playoffs else daily_ttl,
+            stale_ttl=_LEAGUE_STATIC_STALE_TTL, shared=True,
+        )
+        if in_playoffs:
+            try:
+                standings = _cached_session_read(
+                    current, selected.id, f"standings:week-{current_week}", client.league_standings,
+                    ttl=daily_ttl, stale_ttl=_LEAGUE_STATIC_STALE_TTL, shared=True,
+                )
+            except MFLApiError as exc:
+                _log_provider_error_once(current, selected.id, "postseason_standings_unavailable", exc)
+                standings = []
+            board = _league_postseason(current, client, details, standings, schedule, current_week)
+            published = {(game.week, tid) for game in schedule for tid in game.team_ids}
+            for item in board.games:
+                game = item.game
+                postseason_games[game.week, game.team_ids] = item
+                if not any((game.week, tid) in published for tid in game.team_ids):
+                    schedule = (*schedule, game)
         by_week: dict[int, list[MFLFantasyGame]] = {}
         for game in schedule:
-            by_week.setdefault(game.week, []).append(game)
+            playoff = postseason_games.get((game.week, game.team_ids))
+            by_week.setdefault(game.week, []).append(playoff.game if playoff else game)
         for number in range(details.start_week, details.end_week + 1):
             weeks.append({"number": number, "games": by_week.get(number, [])})
         teams = details.franchises
@@ -7338,6 +7415,7 @@ def schedule_page(request: Request, league: str):
         "session": current, "league": selected, "active_tool": "schedule",
         "page": "schedule", "page_title": "League schedule", "error": error,
         "weeks": weeks, "teams": teams, "current_week": current_week,
+        "in_playoffs": in_playoffs, "postseason_games": postseason_games,
     })
 
 
@@ -7348,6 +7426,12 @@ def league_rules_page(request: Request, league: str):
     client = _client(current, selected)
     details = settings = None
     scoring_groups: list[dict] = []
+    in_playoffs = False
+    if playoff_format(current.year, selected.id):
+        try:
+            in_playoffs = playoff_mode(current.year, selected.id, _cached_current_week(current, client))
+        except MFLApiError as exc:
+            _log_provider_error_once(current, selected.id, "rules_week_unavailable", exc)
     error = ""
     try:
         details = _cached_session_read(
@@ -7370,6 +7454,7 @@ def league_rules_page(request: Request, league: str):
         "session": current, "league": selected, "active_tool": "rules",
         "page": "rules", "page_title": "League rules", "error": error,
         "details": details, "settings": settings, "scoring_groups": scoring_groups,
+        "in_playoffs": in_playoffs,
         "playoff_field_size": playoff_format(current.year, selected.id),
     })
 

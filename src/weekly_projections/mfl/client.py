@@ -192,6 +192,7 @@ class MFLLiveFranchise:
     players_currently_playing: int
     game_seconds_remaining: int
     players: tuple[MFLLivePlayer, ...]
+    score_reported: bool = True
 
 
 @dataclass(frozen=True)
@@ -272,6 +273,7 @@ class MFLFantasyGame:
     week: int
     team_ids: tuple[str, ...]
     scores: tuple[float | None, ...]
+    winner_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -839,10 +841,13 @@ class MFLClient:
                     continue
                 team_ids: list[str] = []
                 scores: list[float | None] = []
+                winners = []
                 for team in teams:
                     if not isinstance(team, dict) or not str(team.get("id", "")).isdecimal():
                         continue
                     team_ids.append(str(team["id"]).zfill(4))
+                    if str(team.get("result", "")).upper() in {"W", "WIN"}:
+                        winners.append(team_ids[-1])
                     raw_score = team.get("score")
                     if isinstance(raw_score, dict):
                         raw_score = raw_score.get("$t")
@@ -851,7 +856,9 @@ class MFLClient:
                     except (TypeError, ValueError):
                         scores.append(None)
                 if len(team_ids) >= 2:
-                    games.append(MFLFantasyGame(week, tuple(team_ids), tuple(scores)))
+                    games.append(MFLFantasyGame(
+                        week, tuple(team_ids), tuple(scores), winners[0] if len(winners) == 1 else None,
+                    ))
         return tuple(sorted(games, key=lambda game: (game.week, game.team_ids)))
 
     def transactions(self, *, days: int = 14, count: int = 150) -> tuple[MFLTransaction, ...]:
@@ -1825,13 +1832,16 @@ class MFLClient:
                         )
                     )
                 try:
-                    score = float(raw_franchise.get("score") or 0)
+                    score = float(raw_franchise.get("score"))
+                    score_reported = True
                 except (TypeError, ValueError):
                     score = 0.0
+                    score_reported = False
                 franchises.append(
                     MFLLiveFranchise(
                         franchise_id=str(raw_franchise["id"]),
                         score=score,
+                        score_reported=score_reported,
                         is_home=str(raw_franchise.get("isHome") or "0") == "1",
                         players_yet_to_play=int(raw_franchise.get("playersYetToPlay") or 0),
                         players_currently_playing=int(

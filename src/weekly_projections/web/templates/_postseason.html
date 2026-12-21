@@ -1,0 +1,62 @@
+{% set own_id = league.franchise_id.zfill(4) %}
+{% macro matchup(item) %}
+  {% set game = item.game %}
+  <article class="post-game{% if own_id in game.team_ids %} post-mine{% endif %}">
+    <header><strong>{{ item.title }}</strong>
+      {% if item.final and not item.winner %}<span>Tied · Awaiting MFL</span>
+      {% elif item.final %}<span>Final</span>
+      {% elif not item.published %}<span>Fantasy HQ</span>
+      {% elif game.week < current_week %}<span>Awaiting scores</span>
+      {% else %}<span>MFL</span>{% endif %}
+    </header>
+    {% for tid in game.team_ids %}
+      {% set team = teams[tid] %}
+      {% set score = game.scores[loop.index0] %}
+      <div class="post-team{% if tid == item.winner %} post-winner{% endif %}">
+        <span class="post-seed" aria-label="Seed {{ postseason.seeds[tid] }}">#{{ postseason.seeds[tid] }}</span>
+        {% if team.logo_url %}<img src="{{ team.logo_url }}" alt="">{% endif %}
+        <strong>{{ team.name }}{% if tid == own_id %} <small>YOU</small>{% endif %}</strong>
+        {% if tid == item.winner %}<small>WIN</small>{% endif %}
+        <b>{{ '%.2f'|format(score) if score is not none and game.week <= current_week else '—' }}</b>
+      </div>
+    {% endfor %}
+    {% if item.published %}
+      <a href="/scores?league={{ league.id }}&amp;week={{ game.week }}&amp;teams={{ game.team_ids|join(',') }}" aria-label="Scores for {{ teams[game.team_ids[0]].name }} vs {{ teams[game.team_ids[1]].name }}">View scores →</a>
+    {% else %}<small>Awaiting MFL schedule</small>{% endif %}
+  </article>
+{% endmacro %}
+<section class="league-card postseason" id="playoffs" aria-labelledby="postseason-title">
+  <div class="league-section-heading">
+    <div><span class="card-kicker">PLAYOFFS · WEEK {{ current_week }}</span><h2 id="postseason-title">League championship</h2></div>
+    <div class="team-actions"><a href="/manager/{{ league.franchise_id }}?league={{ league.id }}">My team</a><a href="/lineup?league={{ league.id }}">Set lineup</a></div>
+  </div>
+  {% if postseason.seeds %}
+    <p class="data-note">The highest remaining seed plays the lowest after the quarterfinals. Fantasy HQ fills in matchups after final results. Published MFL games take priority.</p>
+    <div class="post-rounds">
+    {% for stage in postseason.rounds %}
+      {% set week = 14 + loop.index %}
+      <section class="post-round{% if current_week == week %} post-current{% endif %}">
+        <h3>Week {{ week }} · {{ ['Quarterfinals', 'Semifinals', 'Championship'][loop.index0] }}</h3>
+        {% for item in stage %}{{ matchup(item) }}
+        {% else %}<p class="post-wait">{{ 'Waiting for all four quarterfinal winners' if week == 16 else 'Waiting for both semifinal winners' }}</p>{% endfor %}
+        {% if week == 17 and stage and stage[0].winner %}<p class="post-award">League champion · {{ teams[stage[0].winner].name }}</p>{% endif %}
+      </section>
+    {% endfor %}
+    </div>
+    <h2 id="toilet-bowl">Consolation bracket</h2>
+    <p class="data-note">Winners play for the first draft pick. Losers play in the Toilet Bowl.</p>
+    <div class="post-rounds post-consolation">
+    {% for stage in postseason.consolation %}
+      {% set week = 14 + loop.index %}
+      <section class="post-round{% if current_week == week %} post-current{% endif %}">
+        <h3>Week {{ week }} · {{ 'Opening games' if week == 15 else 'Finals' }}</h3>
+        {% for item in stage %}{{ matchup(item) }}
+          {% if week == 16 and item.winner %}<p class="post-award">{{ item.title }} · {{ teams[item.winner].name }}</p>{% endif %}
+        {% else %}<p class="post-wait">No. 1 pick · Both winners</p><p class="post-wait">Toilet Bowl · Both losers</p>{% endfor %}
+      </section>
+    {% endfor %}
+    </div>
+  {% else %}
+    <p class="empty-state">Waiting for all 12 teams’ final regular-season records and division assignments. <a href="/schedule?league={{ league.id }}">Open the MFL schedule</a></p>
+  {% endif %}
+</section>
