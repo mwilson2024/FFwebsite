@@ -17,7 +17,7 @@ def test_all_pages_load_their_requested_theme_last():
             if page.name == 'scores.html'
             else '/static/lineup-studio.css?v=20261214-pass2'
             if page.name == 'lineup_studio.html'
-            else '/static/themes.css?v=20261214-pass3'
+            else '/static/themes.css?v=20261220-timeline'
         )
         assert soup.select('link[rel="stylesheet"]')[-1]['href'] == expected, page.name
         assert len(soup.select('meta[name="theme-color"]')) == 1

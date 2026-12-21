@@ -230,17 +230,15 @@ html[data-theme] .command-card a.command-priority {
 .command-card .command-disclosure summary { cursor:pointer; padding:12px 0; min-height:44px; font-weight:700; }
 
 /* Matchup, player research and league navigation */
-.score-jumps,.incoming-summary,.trade-running,.round-switch:not([hidden]) {
+.incoming-summary,.trade-running,.round-switch:not([hidden]) {
   display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 0;
 }
-.score-jumps { justify-content:center; }
-.score-jumps a,.score-return,.studio-compare,.what-if,.incoming-summary a,.trade-running a,.result-link {
+.studio-compare,.what-if,.incoming-summary a,.trade-running a,.result-link {
   display:inline-flex; align-items:center; min-height:44px; color:var(--site-link); font-weight:700;
   font-size:14px; text-underline-offset:3px;
 }
-.score-jumps a,.score-return,.studio-compare { padding:6px 12px; border-radius:10px; background:var(--site-raised); }
+.studio-compare { padding:6px 12px; border-radius:10px; background:var(--site-raised); }
 #current-kickoff,#win-history,#scoreboard,#standings,#playoff-race { scroll-margin-top:150px; }
-.score-return { margin:6px 0; }
 .multi-starters { padding:10px 14px; }
 .multi-starters summary { cursor:pointer; font-weight:700; padding:12px 0; }
 .multi-starter-group { margin-top:10px; min-width:0; }
@@ -269,7 +267,6 @@ html[data-theme] body .roster-view-tabs a.active strong { color:var(--site-on-ac
   .round-switch:not([hidden])+.bracket-scroll .bracket { display:block; min-width:0; width:100%; }
   .round-switch:not([hidden])+.bracket-scroll .bracket-game::before,
   .round-switch:not([hidden])+.bracket-scroll .bracket-game::after { display:none; }
-  .score-jumps a { font-size:12px; padding:6px; }
   .trade-workspace .trade-submit-row { position:static; }
   .trade-running { font-size:13px; }
   html body .board-filter-panel .board-filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; }

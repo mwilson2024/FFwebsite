@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/fantasy.css?v=20261116-experimental-timeline-v6">
   <link rel="stylesheet" href="/static/lions.css?v=1">
   <meta name="csrf-token" content="{{ session.csrf_token }}">
-  <script src="/static/diagnostics.js" defer></script><script src="/static/app.js?v=20261214-pass3" defer></script>
+  <script src="/static/diagnostics.js" defer></script><script src="/static/app.js?v=20261220-timeline" defer></script>
   {% include '_theme_assets.html' %}
   {% if score_view == 'timeline' %}<link rel="stylesheet" href="/static/broadcast-timeline.css?v=20261119-bench-compact"><script src="/static/mobile-timeline-score.js?v=20261119-open-strip" defer></script>{% endif %}
 </head>
@@ -71,12 +71,6 @@
         </article>
         {% endfor %}
       </div>
-      <nav class="score-jumps" aria-label="Matchup shortcuts">
-        {% if score_view == 'timeline' and experimental_timeline and experimental_timeline.windows %}
-        <a href="#current-kickoff" data-jump-kickoff>Jump to current kickoff</a>
-        {% endif %}
-        <a href="#win-history">Win probability history</a>
-      </nav>
       {% if score_view == 'timeline' %}
       {% if experimental_timeline %}{% include '_experimental_scoring_timeline.html' %}{% endif %}
       {% include '_timeline_bench.html' %}

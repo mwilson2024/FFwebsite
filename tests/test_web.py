@@ -3307,9 +3307,10 @@ def test_live_scores_page_renders_mfl_matchup(monkeypatch) -> None:
     from bs4 import BeautifulSoup
     timeline_markup = BeautifulSoup(timeline.text, 'html.parser')
     assert 'id="win-history"' in response.text
-    for selector in ("#win-history", "#scoreboard", "[data-score-refresh]", "[data-jump-kickoff]",
-                     'a[href="#scoreboard"]'):
+    for selector in ("#win-history", "#scoreboard", "[data-score-refresh]", "[data-timeline-focus]"):
         assert timeline_markup.select_one(selector), selector
+    assert not timeline_markup.select('.score-jumps, .score-return, [data-jump-kickoff], a[href="#scoreboard"], a[href="#win-history"]')
+    assert 'class="score-jumps"' not in response.text
     assert not timeline_markup.select_one(".broadcast-beta")
     bench = timeline_markup.select_one('#timeline-bench')
     assert bench is not None and not bench.has_attr('open')

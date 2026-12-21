@@ -136,15 +136,6 @@
     saveTrackerState(); renderStatTracker();
   };
   renderStatTracker();
-  document.addEventListener('click', event => {
-    const jump = event.target.closest('[data-jump-kickoff]');
-    if (!jump) return;
-    const focus = document.querySelector('[data-timeline-focus]');
-    if (!focus) return;
-    event.preventDefault();
-    focus.focus({preventScroll:true});
-    focus.scrollIntoView({block:'start', inline:'center'});
-  });
   const timelineFocus = document.querySelector('[data-timeline-focus]');
   if (timelineFocus && !location.hash && performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') {
     requestAnimationFrame(() => {
