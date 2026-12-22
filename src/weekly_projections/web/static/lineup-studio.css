@@ -183,3 +183,22 @@ html[data-theme] .lineup-studio-page .studio-slot-select { justify-content:flex-
   .studio-ready #studio-validation { font-size:12px; margin:0; }
   .studio-ready .studio-slot, .studio-ready .studio-player { scroll-margin-bottom:calc(160px + env(safe-area-inset-bottom)); }
 }
+
+/* Keep the grid dimensions fixed while showing every possible drop. */
+.lineup-studio-page .studio-drop-hint { display:none; }
+.lineup-studio-page .studio-slot[data-drop="allowed"] { --drop-color:#22c55e; --drop-label:#125730; }
+.lineup-studio-page .studio-slot[data-drop="blocked"] { --drop-color:#f05252; --drop-label:#982222; }
+.lineup-studio-page .studio-slot[data-drop] {
+  background:color-mix(in srgb,var(--drop-color) 18%,var(--site-panel));
+  box-shadow:inset 4px 0 var(--drop-color);
+}
+.lineup-studio-page .studio-slot[data-drop].drop-hover {
+  outline:2px solid var(--drop-color); outline-offset:-2px;
+  background:color-mix(in srgb,var(--drop-color) 32%,var(--site-panel));
+}
+.lineup-studio-page .studio-slot[data-drop] > * { pointer-events:none; }
+.lineup-studio-page .studio-slot[data-drop] :is(.studio-fill-slot,.studio-slot-menu) { display:none!important; }
+.lineup-studio-page .studio-slot[data-drop] .studio-drop-hint {
+  display:block; padding:5px 0; border-radius:5px; color:white; background:var(--drop-label);
+  font-size:10px; font-weight:750; text-align:center;
+}

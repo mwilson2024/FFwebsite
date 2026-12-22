@@ -35,6 +35,21 @@
       if (['RB','WR','FLEX'].includes(label) && !['RB','WR','TE'].includes(position)) return null;
       return this.preview(index, id);
     }
+    benchTarget(index, id) {
+      const next = this.choice(index, id);
+      // A flexible solve can succeed by filling an entirely different empty
+      // slot. Only offer a drop if it actually fills the indicated opening.
+      return next?.assignment.has(index) ? next : null;
+    }
+    startOptions(id) {
+      const swaps = [];
+      for (let index = 0; index < this.specs.length; index++) {
+        if (!this.benchTarget(index, id)) continue;
+        if (!this.assignment.has(index)) return {open:index, swaps:[]};
+        swaps.push(index);
+      }
+      return {open:null, swaps};
+    }
     solve(ids, forcedId = null, forcedIndex = null, prefer = true) {
       if (ids.size > this.specs.length || [...ids].some(id => !this.players.has(id))) return null;
       const result = new Map();

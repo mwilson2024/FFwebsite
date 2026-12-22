@@ -68,30 +68,60 @@
     render();
     say(`Editing ${slotLabel(index)} · ${name(draft.assignment.get(index))}. Choose an eligible bench player. Other starters stay in your lineup; FLEX positions can rebalance.`);
   };
-  const matchingSlot = id => {
-    const available = specs.map((_,i) => i).filter(i => draft.choice(i,id));
-    return available.sort((a,b) => {
-      if (!draft.assignment.has(a)) return -1;
-      if (!draft.assignment.has(b)) return 1;
-      return (points(draft.assignment.get(a)) ?? Infinity) - (points(draft.assignment.get(b)) ?? Infinity);
-    })[0];
-  };
-  const replace = (id,index = activeSlot) => {
+  const roster = $('#studio-roster');
+  const replace = (id, index, fromDrag = false) => {
     const previous = draft.assignment.get(index);
-    if (!draft.replace(index,id)) { say('This replacement would break a league rule or change a locked player.'); return; }
-    activeSlot = [...draft.assignment].find(([,value]) => value === id)?.[0] ?? index;
-    if (picker.open) picker.close();
-    mobileView = 'starters'; form.dataset.mobileView = mobileView;
+    if (!draft.choice(index,id) || !draft.replace(index,id)) {
+      say('This move would break a league rule or change a locked player.');
+      return;
+    }
+    const scroll = {top:roster.scrollTop, left:roster.scrollLeft, x:window.scrollX, y:window.scrollY};
+    const placed = [...draft.assignment].find(([,value]) => value === id)?.[0] ?? index;
+    if (picker.open) { pickerOrigin = null; picker.close(); }
+    if (!fromDrag) activeSlot = null;
     render();
-    say(`${name(id)} ${previous ? `replaces ${name(previous)}` : 'fills an open slot'} in this draft. Review before confirming with MFL.`);
-    slots.querySelector(`[data-slot-select="${activeSlot}"]`)?.focus({preventScroll:true});
+    say(`${name(id)} ${previous ? `replaces ${name(previous)}` : `starts at ${slotLabel(placed)}`} in your draft.`);
+    if (!fromDrag) {
+      const focus = mobile.matches && mobileView === 'bench'
+        ? form.querySelector('[data-studio-filter][aria-pressed="true"]')
+        : slots.querySelector(`[data-slot-select="${placed}"]`);
+      focus?.focus({preventScroll:true});
+    }
+    roster.scrollTop = scroll.top;
+    roster.scrollLeft = scroll.left;
+    window.scrollTo({left:scroll.x, top:scroll.y, behavior:'instant'});
   };
+  function showSwaps(id, swaps, origin) {
+    pickerOrigin = origin;
+    $('#studio-picker-slot').textContent = 'SWAP STARTERS';
+    $('#studio-picker-title').textContent = `Who should ${name(id)} replace?`;
+    $('#studio-picker-current').textContent = 'Choose a starter to move to the bench. Only legal swaps are shown.';
+    const list = $('#studio-picker-list');
+    list.replaceChildren();
+    for (const index of swaps) {
+      const current = draft.assignment.get(index);
+      const row = byId.get(current);
+      const button = make('button','studio-picker-choice');
+      button.type = 'button';
+      const copy = make('span');
+      copy.append(make('strong','',`${slotLabel(index)} · ${name(current)}`), make('small','',playerContext(row)));
+      if (draft.benchTarget(index,id).assignment.get(index) !== id) {
+        copy.append(make('small','','Includes FLEX reassignment'));
+      }
+      const value = points(id), old = points(current);
+      const score = make('span','',formatted(old));
+      score.append(make('small','',value == null || old == null ? 'Projected points' : `${signed(value-old)} change`));
+      button.append(avatar(row),copy,score);
+      button.addEventListener('click',()=>replace(id,index));
+      list.append(button);
+    }
+    picker.showModal();
+    $('#studio-picker-close').focus();
+  }
   function showPicker(index, origin) {
     if (!specs[index] || draft.lockUnknown || draft.players.get(draft.assignment.get(index))?.fixed) return;
-    activeSlot = index; pickerOrigin = origin;
-    filter = 'all'; render();
+    pickerOrigin = origin;
     const current = draft.assignment.get(index);
-    say(`Editing ${slotLabel(index)} · Choose an eligible bench player. Other starters stay in your draft.`);
     $('#studio-picker-slot').textContent = `${slotLabel(index)} · ${current ? 'REPLACEMENT' : 'OPEN SLOT'}`;
     $('#studio-picker-title').textContent = current ? 'Who gets the start?' : `Choose a ${slotLabel(index)} starter`;
     $('#studio-picker-current').textContent = current ? `Currently starting: ${name(current)} · ${formatted(points(current))} projected` : 'Open starter slot · Choose from your eligible, unlocked bench players.';
@@ -114,6 +144,32 @@
     if (!candidates.length) list.append(make('p','studio-empty','No eligible unlocked replacements on your loaded bench.'));
     picker.showModal(); $('#studio-picker-close').focus();
   }
+  let draggedId = null;
+  function clearDrag() {
+    draggedId = null;
+    for (const slot of slots.children) {
+      delete slot.dataset.drop;
+      slot.classList.remove('drop-hover');
+      slot.querySelector('.studio-drop-hint').textContent = '';
+    }
+  }
+  function beginBenchDrag(event,id) {
+    if (draft.players.get(id).fixed || draft.lockUnknown || event.target.closest('summary, [data-studio-add]')) {
+      event.preventDefault();
+      return;
+    }
+    draggedId = id;
+    event.dataTransfer.setData('text/plain',id);
+    event.dataTransfer.effectAllowed = 'move';
+    [...slots.children].forEach((slot,index) => {
+      const target = draft.benchTarget(index,id);
+      const locked = draft.players.get(draft.assignment.get(index))?.fixed;
+      slot.dataset.drop = target ? 'allowed' : 'blocked';
+      slot.querySelector('.studio-drop-hint').textContent = !target ? (locked ? 'Locked' : 'Conflict')
+        : target.assignment.get(index) !== id ? 'Via FLEX' : target.previous ? 'Swap' : 'Start';
+    });
+  }
+  document.addEventListener('dragend',clearDrag);
   function render() {
     slots.replaceChildren();
     specs.forEach((spec,index) => {
@@ -161,9 +217,25 @@
       }
       slot.draggable=Boolean(row&&!player.fixed);
       slot.addEventListener('dragstart',e=>{if(!slot.draggable){e.preventDefault();return;}e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move';});
-      slot.addEventListener('dragover',e=>{ if (player?.fixed) return; e.preventDefault(); slot.classList.add('selected'); });
-      slot.addEventListener('dragleave',()=>slot.classList.toggle('selected',activeSlot===index));
-      slot.addEventListener('drop',e=>{ e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); if (byId.has(id)) replace(id,index); });
+      slot.append(make('span','studio-drop-hint'));
+      slot.addEventListener('dragover',e=>{
+        if (!draggedId) return;
+        e.preventDefault();
+        const allowed = slot.dataset.drop === 'allowed';
+        e.dataTransfer.dropEffect = allowed ? 'move' : 'none';
+        slot.classList.toggle('drop-hover',allowed);
+      });
+      slot.addEventListener('dragleave',e=>{
+        if (!slot.contains(e.relatedTarget)) slot.classList.remove('drop-hover');
+      });
+      slot.addEventListener('drop',e=>{
+        if (!draggedId) return;
+        e.preventDefault();
+        const id = draggedId;
+        clearDrag();
+        if (draft.benchTarget(index,id)) replace(id,index,true);
+        else say(`${name(id)} cannot start in that slot.`);
+      });
       slots.append(slot);
     });
     reviewButtons.forEach(button=>{button.disabled = !draft.valid;});
@@ -189,19 +261,24 @@
       const mode=filter;
       row.querySelector('[data-studio-status]').textContent=selected?'Starting':'Bench';
       row.classList.toggle('is-starting',selected);
-      const target=activeSlot===null ? matchingSlot(id) : activeSlot;
+      const options=activeSlot===null && !selected ? draft.startOptions(id) : null;
+      const target=activeSlot ?? options?.open ?? options?.swaps[0];
       const preview=selected || target===undefined ? null : draft.choice(target,id);
       row.hidden = selected || (mode!=='all' && normalize(row.dataset.position)!==mode) || (activeSlot!==null&&!preview);
       if (!row.hidden) visible++;
       const old=preview ? points(preview.previous) : null, value=points(id);
       const gain=preview && value!==null && (old!==null && old!==undefined) ? value-old : null;
-      row.classList.toggle('can-upgrade',Boolean(preview)&&gain>0);
+      row.classList.toggle('can-upgrade',Boolean(preview)&&!options?.swaps.length&&gain>0);
       row.classList.toggle('not-eligible',!selected&&!preview);
       const button=row.querySelector('[data-studio-add]');
       button.disabled=p.fixed || draft.lockUnknown || (!selected&&!preview);
-      button.textContent=p.fixed ? (row.dataset.reserve||'Locked') : selected ? 'In lineup' : mobile.matches ? 'Compare' : activeSlot===null ? 'Choose slot' : gain>0 ? `Swap +${gain.toFixed(1)}` : 'Swap';
-      button.setAttribute('aria-label',`${selected?'Select starter':mobile.matches?'Compare':'Swap in'} ${name(id)}`);
-      row.querySelector('[data-studio-edge]').textContent=preview && !draft.eligible(id,target) ? 'Legal FLEX reassignment' : '';
+      const action = activeSlot !== null ? (gain>0 ? `Swap +${gain.toFixed(1)}` : 'Swap')
+        : options?.swaps.length ? 'Swap…' : 'Start';
+      button.textContent=p.fixed ? (row.dataset.reserve||'Locked') : selected ? 'In lineup' : action;
+      button.setAttribute('aria-label',`${button.textContent} ${name(id)}`);
+      if (options?.swaps.length) button.setAttribute('aria-haspopup','dialog');
+      else button.removeAttribute('aria-haspopup');
+      row.querySelector('[data-studio-edge]').textContent=preview && !options?.swaps.length && preview.assignment.get(target)!==id ? 'Legal FLEX reassignment' : '';
       row.querySelector('[data-studio-bench]').disabled=!selected || p.fixed || draft.lockUnknown;
       row.querySelector('[data-studio-bench]').hidden=!selected;
     });
@@ -211,16 +288,16 @@
   rows.forEach(row=>{
     const id=row.dataset.playerId;
     row.querySelector('[data-studio-add]').addEventListener('click',e=>{
-      if (draft.selected.has(id)) { const index=[...draft.assignment].find(([,value])=>value===id)?.[0]; if (index!==undefined) selectSlot(index); return; }
-      const index=activeSlot===null ? matchingSlot(id) : activeSlot;
-      if (index===undefined) {say('No legal starter slot is available for this player.');return;}
-      if (mobile.matches) showPicker(index,e.currentTarget);
-      else if (activeSlot===null) {selectSlot(index);slots.querySelector(`[data-slot-select="${index}"]`)?.focus({preventScroll:true});}
-      else replace(id,index);
+      if (activeSlot !== null) {replace(id,activeSlot); return;}
+      const {open,swaps} = draft.startOptions(id);
+      if (open !== null) replace(id,open);
+      else if (swaps.length) showSwaps(id,swaps,e.currentTarget);
+      else say('No legal starter slot is available for this player.');
     });
     row.querySelector('[data-studio-bench]').addEventListener('click',()=>{if(draft.bench(id)){render();say(`${name(id)} moved to the bench in your draft. Fill the open slot before review.`);}});
-    row.draggable=!draft.players.get(id).fixed;
-    row.addEventListener('dragstart',e=>{if(draft.players.get(id).fixed||e.target.closest('button,summary')){e.preventDefault();return;}e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move';});
+    row.draggable=!draft.players.get(id).fixed && !draft.lockUnknown;
+    row.querySelectorAll('img').forEach(img=>{img.draggable=false;});
+    row.addEventListener('dragstart',event=>beginBenchDrag(event,id));
   });
   const pool=form.querySelector('.studio-pool');
   pool.addEventListener('dragover',e=>{e.preventDefault();});
@@ -237,7 +314,7 @@
   $('#studio-best').addEventListener('click',()=>apply('recommended'));
   $('#studio-emergency')?.addEventListener('click',()=>apply('emergency'));
   $('#studio-picker-close').addEventListener('click',()=>picker.close());
-  picker.addEventListener('close',()=>{const origin=pickerOrigin?.isConnected ? pickerOrigin : slots.querySelector(`[data-slot-select="${activeSlot}"]`);origin?.focus({preventScroll:true});});
+  picker.addEventListener('close',()=>{pickerOrigin?.focus({preventScroll:true}); pickerOrigin=null;});
   picker.addEventListener('click',e=>{if(e.target===picker){const r=picker.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)picker.close();}});
   form.addEventListener('submit',e=>{if(!draft.valid){e.preventDefault();say('Choose a legal lineup before reviewing.');return;}reviewButtons.forEach(button=>{button.disabled=true;button.textContent='Checking lineup…';});});
   mobile.addEventListener('change',()=>{if(picker.open)picker.close();render();});

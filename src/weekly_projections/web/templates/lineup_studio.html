@@ -11,9 +11,9 @@
   <script src="/static/app.js?v=20261214-pass3" defer></script>
   <script src="/static/lineup-context.js?v=1" defer></script>
   {% include '_theme_assets.html' %}
-  <link rel="stylesheet" href="/static/lineup-studio.css?v=20261214-pass2">
-  <script src="/static/lineup-studio-state.js?v=20261208-slot-picker2" defer></script>
-  <script src="/static/lineup-studio.js?v=deferred-stats-1" defer></script>
+  <link rel="stylesheet" href="/static/lineup-studio.css?v=quick-start-1">
+  <script src="/static/lineup-studio-state.js?v=quick-start-1" defer></script>
+  <script src="/static/lineup-studio.js?v=quick-start-1" defer></script>
 </head>
 <body class="lineup-studio-page">
   {% set active_tool = 'lineup' %}{% set inline_assistant = true %}{% include '_league_header.html' %}
@@ -52,7 +52,7 @@
         <section class="studio-pool" aria-labelledby="studio-pool-title">
           <header class="studio-panel-heading"><h2 id="studio-pool-title">Your bench <span><b data-studio-bench-count>{{ recommendation.players|length - recommendation.current_starters|length }}</b> players</span></h2><small>MFL league-scored points</small></header>
           <div class="studio-filters" aria-label="Bench filters"><div id="studio-filters"><button type="button" data-studio-filter="all" aria-pressed="true">All</button>{% for position in ['QB','RB','WR','TE','PK','DEF'] %}<button type="button" data-studio-filter="{{ position }}" aria-pressed="false">{{ position }}</button>{% endfor %}</div></div>
-          <p class="studio-pool-help" id="studio-pool-help" aria-live="polite">Choose a starter slot, then a replacement from your bench. Starting players appear only in Your starters.</p>
+          <p class="studio-pool-help" id="studio-pool-help" aria-live="polite">Start fills the first eligible opening. Drag to a specific slot or choose Swap to replace a starter.</p>
           <button type="button" id="studio-clear-slot" hidden>Show full bench</button>
           <div class="studio-roster" id="studio-roster">
             <table class="studio-roster-table"><caption class="sr-only">Roster projections, recent scoring and matchup context</caption><thead><tr><th scope="col">Player</th><th scope="col" class="studio-matchup-column">Matchup</th><th scope="col" class="numeric">Proj</th><th scope="col" class="numeric studio-recent-column">Last 3<small>verified games</small></th><th scope="col" class="numeric studio-median-column">Median<small data-median-window>recent weeks</small></th><th scope="col"><span class="sr-only">Lineup action</span></th></tr></thead><tbody>
@@ -63,7 +63,7 @@
               <td class="numeric studio-player-projection">{{ '%.1f'|format(item.projection) if item.projection is not none else '—' }}<small>proj</small></td>
               <td class="numeric studio-recent-column"><span data-studio-recent>—</span><small data-studio-recent-count>Loading</small></td>
               <td class="numeric studio-median-column" data-median>—</td>
-              <td class="studio-action-cell"><button type="button" data-studio-add {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>Choose slot</button><details class="studio-player-actions"><summary aria-label="Actions for {{ player.name }}">⋯</summary><div><button type="button" data-studio-bench="{{ player.id }}" {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>Move to bench</button><button type="button" data-player-card="{{ player.id }}" data-league="{{ league.id }}" data-week="{{ week }}">Player details</button></div></details><input hidden type="checkbox" name="starter_ids" value="{{ player.id }}" {% if item.currently_starting %}checked{% endif %} {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>{% if item.locked and item.currently_starting %}<input type="hidden" name="starter_ids" value="{{ player.id }}">{% endif %}</td>
+              <td class="studio-action-cell"><button type="button" data-studio-add {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>Start</button><details class="studio-player-actions"><summary aria-label="Actions for {{ player.name }}">⋯</summary><div><button type="button" data-studio-bench="{{ player.id }}" {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>Move to bench</button><button type="button" data-player-card="{{ player.id }}" data-league="{{ league.id }}" data-week="{{ week }}">Player details</button></div></details><input hidden type="checkbox" name="starter_ids" value="{{ player.id }}" {% if item.currently_starting %}checked{% endif %} {% if item.locked or item.roster_status in ['IR','TS'] %}disabled{% endif %}>{% if item.locked and item.currently_starting %}<input type="hidden" name="starter_ids" value="{{ player.id }}">{% endif %}</td>
             </tr>{% endfor %}
             </tbody></table>
           </div>
@@ -73,7 +73,7 @@
         <aside class="studio-lineup" aria-labelledby="studio-lineup-title">
           <header class="studio-panel-heading"><h2 id="studio-lineup-title">Your starters</h2><small>Week {{ week }}</small></header><div class="studio-slots-head" aria-hidden="true"><span>Slot / player</span><span>Projected</span></div>
           <div class="studio-slots" id="studio-slots" aria-label="Starter slots">{% for label, player in studio_initial_slots %}<article class="studio-slot" {% if not player %}data-empty-slot{% endif %}><span class="studio-slot-label">{{ label }}</span><strong>{{ player.name if player else 'Open starter slot' }}</strong></article>{% endfor %}</div>
-          <p class="studio-instruction" id="studio-instruction" role="status" aria-live="polite">Select a starter slot to explore eligible replacements.</p>
+          <p class="studio-instruction" id="studio-instruction" role="status" aria-live="polite">Select a slot to see eligible bench players.</p>
           <div class="studio-lineup-actions"><button type="button" id="studio-best" {% if not recommendation.used_league_rules %}disabled{% endif %}>Suggest best lineup</button>{% if emergency_plan %}<button type="button" id="studio-emergency">Apply Out/Inactive replacements</button>{% endif %}</div>
           <details class="studio-rules"><summary>League rules &amp; scoring</summary><p>{% for rule in settings.rules %}{{ rule.name }}: {{ rule.minimum }}–{{ rule.maximum }}{% if not loop.last %} · {% endif %}{% endfor %}</p><p>RB and WR rows are a preferred layout when the league allows it; FLEX rows rebalance for other legal combinations. Player ownership and kickoff locks are checked again before submission.</p></details>
         </aside>

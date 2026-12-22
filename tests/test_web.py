@@ -2485,6 +2485,8 @@ def test_lineup_page_shows_start_sit_recommendations(monkeypatch) -> None:
     assert "Recommended Starter" in studio.text
     assert "Median" in studio.text
     assert 'data-studio-player' in studio.text
+    assert '>Start</button>' in studio.text
+    assert 'Choose slot' not in studio.text
     assert 'id="lineup-form"' not in studio.text
     assert 'id="studio-search"' not in studio.text
     assert client.get("/lineup?league=11111&view=unknown").status_code == 400

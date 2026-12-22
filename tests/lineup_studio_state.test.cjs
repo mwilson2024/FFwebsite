@@ -80,3 +80,40 @@ test('preferred rows fit every legal combination, keep all starters and allow ho
   assert.equal(d.slotLabel(2),'RB');assert.ok(d.choice(2,'wr'));assert.equal(d.replace(2,'wr'),true);
   assert.equal(d.selected.has('rb'),true);assert.equal(d.assignment.get(3),'wr');
 });
+
+test('one press uses the first eligible opening in display order before offering swaps',()=>{
+  const d = new Draft([player('qb','QB',20),player('rb','RB',12),player('rb2','RB',10),player('rb3','RB',14)],
+    [{label:'QB',positions:['QB']},specs[1],specs[0]]);
+  assert.equal(d.startOptions('rb').open,1); // FLEX is displayed first
+  assert.ok(d.replace(1,'rb'));
+  assert.deepEqual(d.startOptions('rb2'),{open:2,swaps:[]});
+  assert.ok(d.replace(2,'rb2'));
+  assert.deepEqual(d.startOptions('rb3'),{open:null,swaps:[1,2]});
+  assert.deepEqual([...d.selected],['rb','rb2']);
+  assert.equal(d.startOptions('qb').open,0);
+});
+
+test('drag targets mark only actual openings and unlocked legal swaps',()=>{
+  const layout = [{label:'QB',positions:['QB']},specs[0],
+    {label:'RB',positions:['RB','WR','TE'],preferred_position:'RB'},
+    {label:'WR',positions:['RB','WR','TE'],preferred_position:'WR'},specs[1],
+    {label:'DEF',positions:['DEF']}];
+  const d = new Draft([player('qb','QB',20),player('wr','WR',17),player('def','DST',10),
+    player('locked','RB',14,true,{fixed:true}),player('ir','QB',10,false,{fixed:true})],layout);
+  const targets = id => layout.flatMap((_,i)=>d.benchTarget(i,id)?[i]:[]);
+  assert.deepEqual(targets('qb'),[0]);
+  assert.deepEqual(targets('def'),[5]);
+  assert.deepEqual(targets('wr'),[3,4]);
+  assert.equal(d.startOptions('wr').open,3);
+  assert.deepEqual(targets('ir'),[]);
+  assert.deepEqual([...d.selected],['locked']);
+});
+
+test('swaps respect FLEX reassignments, position caps and lock state',()=>{
+  const d = new Draft([player('rb','RB',10,true),player('flex','RB',12,true),player('wr','WR',17)],specs);
+  assert.deepEqual(d.startOptions('wr'),{open:null,swaps:[0,1]});
+  assert.equal(d.benchTarget(0,'wr').assignment.get(1),'wr');
+  const capped = new Draft([player('rb','RB',10,true),player('wr','WR',12,true),player('rb2','RB',18)],specs,
+    [{positions:['RB'],minimum:1,maximum:1}]);
+  assert.deepEqual(capped.startOptions('rb2'),{open:null,swaps:[0]});
+});
