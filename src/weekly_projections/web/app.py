@@ -85,7 +85,9 @@ from weekly_projections.waiver_optimizer import WaiverQueue
 from weekly_projections.live_stats import EVENTS, weekly_boxscore, weekly_touchdown_clips, scoring_components
 from weekly_projections.usage_trends import add_verified_recent_scores, player_usage_trends
 from weekly_projections.playoff_scenarios import build_playoff_race, playoff_format
-from weekly_projections.postseason import build_postseason, playoff_mode
+from weekly_projections.postseason import (
+    build_postseason, needs_scores, playoff_mode, reconcile_playoff_week,
+)
 from weekly_projections.recommendations import PlayerRecommendation, build_player_board
 from weekly_projections.defense_streaming import TALENT_SOURCE_URL, TALENT_SOURCE_DATE
 from weekly_projections.weekly_advisory import WeeklyAdvisoryCache, plan_context, weekly_cycle
@@ -3371,44 +3373,26 @@ def _league_postseason(current, client, details, standings, schedule, current_we
     """Supplement missing playoff schedule rows with the same MFL feed as Scores."""
     games = list(schedule)
     board = build_postseason(details, standings, games, current_week)
-    if not board.seeds or not hasattr(client, "live_scoring"):
+    if not board.seeds:
         return board
-    def needs_scores(game):
-        return None in game.scores or (game.scores == (0, 0) and not game.winner_id)
 
+    can_read = hasattr(client, "live_scoring")
     for week in range(15, min(17, current_week) + 1):
         expected = [item for item in board.games if item.game.week == week]
         if not any(not item.published or needs_scores(item.game) for item in expected):
             continue
-        try:
-            live = _cached_session_read(
-                current, client.config.league_id, f"live-scoring:{week}",
-                lambda: client.live_scoring(week=week), ttl=30 if week == current_week else 3600,
-                stale_ttl=120,
-            )
-        except MFLApiError as error:
-            _log_provider_error_once(current, client.config.league_id, "playoff_results_unavailable", error)
-            break
-        if live.week != week:
-            continue
-        for matchup in live.matchups:
-            pair = tuple(team.franchise_id.zfill(4) for team in matchup.franchises)
-            if len(pair) != 2 or not set(pair).issubset(board.seeds):
-                continue
-            existing = next((g for g in games if g.week == week and set(g.team_ids) == set(pair)), None)
-            if existing and not needs_scores(existing):
-                continue
-            scores = tuple(team.score if team.score_reported else None for team in matchup.franchises)
-            if week < current_week and any(team.game_seconds_remaining > 0 for team in matchup.franchises):
-                scores = (None, None)
-            if existing:
-                if None in scores:
-                    continue
-                games.remove(existing)
-                score_by_id = dict(zip(pair, scores))
-                pair = existing.team_ids
-                scores = tuple(score_by_id[tid] for tid in pair)
-            games.append(MFLFantasyGame(week, pair, scores, existing.winner_id if existing else None))
+        live = None
+        if can_read:
+            try:
+                live = _cached_session_read(
+                    current, client.config.league_id, f"live-scoring:{week}",
+                    lambda: client.live_scoring(week=week), ttl=30 if week == current_week else 3600,
+                    stale_ttl=120,
+                )
+            except MFLApiError as error:
+                _log_provider_error_once(current, client.config.league_id, "playoff_results_unavailable", error)
+                can_read = False
+        games = reconcile_playoff_week(board, games, week, current_week, live)
         board = build_postseason(details, standings, games, current_week)
     return board
 
@@ -7394,16 +7378,11 @@ def schedule_page(request: Request, league: str):
                 _log_provider_error_once(current, selected.id, "postseason_standings_unavailable", exc)
                 standings = []
             board = _league_postseason(current, client, details, standings, schedule, current_week)
-            published = {(game.week, tid) for game in schedule for tid in game.team_ids}
-            for item in board.games:
-                game = item.game
-                postseason_games[game.week, game.team_ids] = item
-                if not any((game.week, tid) in published for tid in game.team_ids):
-                    schedule = (*schedule, game)
+            postseason_games = {(item.game.week, item.game.team_ids): item for item in board.games}
+            schedule = board.schedule(schedule)
         by_week: dict[int, list[MFLFantasyGame]] = {}
         for game in schedule:
-            playoff = postseason_games.get((game.week, game.team_ids))
-            by_week.setdefault(game.week, []).append(playoff.game if playoff else game)
+            by_week.setdefault(game.week, []).append(game)
         for number in range(details.start_week, details.end_week + 1):
             weeks.append({"number": number, "games": by_week.get(number, [])})
         teams = details.franchises

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import math
 
 from weekly_projections.league_intelligence import build_playoff_seeds
-from weekly_projections.mfl.client import MFLFantasyGame, MFLLeagueDetails
+from weekly_projections.mfl.client import MFLFantasyGame, MFLLeagueDetails, MFLLiveScoring
 from weekly_projections.playoff_scenarios import playoff_format
 
 
@@ -81,6 +81,56 @@ class Postseason:
     @property
     def games(self):
         return tuple(item for stage in self.rounds + self.consolation for item in stage)
+
+    def schedule(self, original: tuple[MFLFantasyGame, ...]) -> tuple[MFLFantasyGame, ...]:
+        """Replace superseded opponents in the full schedule, keeping unrelated games."""
+        resolved = tuple(item.game for item in self.games)
+        occupied = {(game.week, tid) for game in resolved for tid in game.team_ids}
+        other = tuple(game for game in original
+                      if not any((game.week, tid) in occupied for tid in game.team_ids))
+        return other + resolved
+
+
+def needs_scores(game: MFLFantasyGame) -> bool:
+    return not game.winner_id and (not _scored(game) or game.scores == (0, 0))
+
+
+def reconcile_playoff_week(board: Postseason, schedule, week: int, current_week: int,
+                           live: MFLLiveScoring | None):
+    """Resolve schedule placeholders before selecting opponents for a round."""
+    pools = [{tid for item in stage for tid in item.game.team_ids}
+             for stage in board.rounds + board.consolation
+             if stage and stage[0].game.week == week]
+    games = list(schedule)
+    if week == 16 and board.rounds[1]:
+        # The full-season report can still contain pre-reseed placeholders.
+        # A blank pairing that contradicts the seeds needs confirmation from
+        # this week's report. Never let it displace the reseeded fallback.
+        semifinalists = sorted((tid for item in board.rounds[1] for tid in item.game.team_ids),
+                               key=board.seeds.get)
+        opponents = dict(zip(semifinalists, reversed(semifinalists)))
+        games = [g for g in games if not (
+            g.week == week and len(g.team_ids) == 2 and set(g.team_ids) <= opponents.keys()
+            and opponents[g.team_ids[0]] != g.team_ids[1] and needs_scores(g)
+        )]
+    if live and live.week == week:
+        for matchup in live.matchups:
+            pair = tuple(team.franchise_id.zfill(4) for team in matchup.franchises)
+            if len(pair) != 2 or pair[0] == pair[1] or not any(set(pair) <= pool for pool in pools):
+                continue
+            conflicts = [g for g in games if g.week == week and set(pair).intersection(g.team_ids)]
+            if any(not needs_scores(g) for g in conflicts):
+                continue
+            scores = tuple(team.score if team.score_reported else None for team in matchup.franchises)
+            if week < current_week and any(team.game_seconds_remaining > 0 for team in matchup.franchises):
+                scores = (None, None)
+            if None in scores and any(set(g.team_ids) == set(pair) for g in conflicts):
+                continue
+            # A changed opponent supersedes BOTH empty rows, even if only
+            # one new pairing is available. Never move a score to a new team.
+            games = [g for g in games if g not in conflicts]
+            games.append(MFLFantasyGame(week, pair, scores))
+    return games
 
 
 def build_postseason(details, standings, schedule, current_week: int) -> Postseason:

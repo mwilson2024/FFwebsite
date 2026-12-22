@@ -1,4 +1,5 @@
 from dataclasses import replace
+from itertools import product
 
 import pytest
 from bs4 import BeautifulSoup
@@ -62,6 +63,19 @@ def test_reseeds_after_upset_and_splits_consolation():
     games = (*OPENING, game(16, 8, 2), game(16, 3, 4), game(17, 8, 3))
     assert pairs(build_postseason(DETAILS, ROWS, games[:-1], 17).rounds[2]) == [(3, 8)]
     assert build_postseason(DETAILS, ROWS, games, 18).rounds[2][0].winner == IDS[7]
+
+
+def test_hq_reseeds_every_quarterfinal_outcome_without_weekly_feed():
+    for winners in product((1, 8), (2, 7), (3, 6), (4, 5)):
+        first, second, third, fourth = sorted(winners)
+        results = tuple(game(15, seed, 9 - seed) for seed in winners)
+        placeholders = (game(16, first, second, (None, None)), game(16, third, fourth, (0, 0)))
+        original = (*results, *OPENING[4:], *placeholders)
+        board = web._league_postseason(None, object(), DETAILS, ROWS, original, 16)
+        assert pairs(board.rounds[1]) == [(first, fourth), (second, third)]
+        assert all(not item.published for item in board.rounds[1])
+        assert pairs(board.consolation[1]) == [(10, 12), (9, 11)]
+        assert set(placeholders).isdisjoint(board.schedule(original))
 
 
 def test_published_opponents_take_priority_and_tie_waits_for_mfl(monkeypatch):
@@ -128,3 +142,65 @@ def test_postseason_pages_remove_odds_and_share_schedule(monkeypatch, lid):
     assert len(games) == 4 and "Toilet Bowl" in games[-1].get_text()
     assert "Team 0010" in games[-2].get_text() and "Team 0011" in games[-1].get_text()
     assert calls == ["schedule", 15, 16]
+
+
+@pytest.mark.parametrize("weekly_pairs,expected", [
+    ([(5, 2), (6, 1)], {(1, 6), (2, 5)}),
+    ([(5, 2)], {(1, 6), (2, 5)}),
+    ([], {(1, 6), (2, 5)}),
+    ([(5, 1), (6, 2)], {(1, 5), (2, 6)}),  # confirmed commissioner override
+])
+def test_week_16_replaces_stale_opponents_on_both_pages(monkeypatch, weekly_pairs, expected):
+    names = {1: "Hutch's Heroes", 2: "Trouble With The Snap!",
+             5: "Bone Crushers", 6: "Midgets of Mayhem"}
+    details = replace(DETAILS, franchises={
+        tid: replace(team, name=names.get(int(tid), team.name))
+        for tid, team in DETAILS.franchises.items()
+    })
+    league = MFLLeague("59885", IDS[4], "ADFL")
+    current = web.BrowserSession(f"adfl-{weekly_pairs}", 2026, [league], "csrf")
+    monkeypatch.setattr(web, "sessions", {"test": current})
+    monkeypatch.setattr(web, "_lineup_what_if_history", lambda *a, **kw: ())
+    original = (
+        game(15, 8, 1, (87.46, 133.34)), game(15, 7, 2, (123.90, 143.28)),
+        game(15, 6, 3, (122.64, 105.14)), game(15, 5, 4, (124.98, 109.18)),
+        *OPENING[4:], game(16, 2, 1, (None, None)), game(16, 6, 5, (None, None)),
+        game(16, 7, 8, (None, None)),
+    )
+    calls = []
+
+    class Client:
+        config = MFLConfig(2026, league.id, league.franchise_id)
+        _players = {}
+        def league_details(self): return details
+        def current_week(self): return 16
+        def league_standings(self): return ROWS
+        def fantasy_schedule(self): return original
+        def live_scoring(self, *, week):
+            calls.append(week)
+            return MFLLiveScoring(week, tuple(
+                MFLLiveMatchup(tuple(MFLLiveFranchise(str(i), 0, False, 8, 0, 28800, ())
+                                     for i in pair)) for pair in weekly_pairs
+            ))
+
+    monkeypatch.setattr(web, "_client", lambda *a: Client())
+    client = TestClient(web.app)
+    client.cookies.set("wp_session", "test")
+    doc = BeautifulSoup(client.get("/league?league=59885").text, "html.parser")
+    semis = doc.select(".post-rounds:not(.post-consolation) .post-current .post-game")
+    assert len(semis) == 2
+    for first, second in expected:
+        card = next(item for item in semis if names[first] in item.get_text())
+        assert names[second] in card.get_text()
+        link = card.select_one("a")
+        if any(set(p) == {first, second} for p in weekly_pairs):
+            assert set(link["href"].split("teams=")[1].split(",")) == {IDS[first-1], IDS[second-1]}
+        else:
+            assert link is None and "Fantasy HQ" in card.get_text()
+    schedule = BeautifulSoup(client.get("/schedule?league=59885").text, "html.parser")
+    games = schedule.select(".schedule-weeks details[open] [data-schedule-game]")
+    assert len(games) == 5  # two semis, both consolation games and the unrelated matchup
+    for first, second in expected:
+        rows = [item for item in games if names[first] in item.get_text()]
+        assert len(rows) == 1 and names[second] in rows[0].get_text()
+    assert calls == [16]
