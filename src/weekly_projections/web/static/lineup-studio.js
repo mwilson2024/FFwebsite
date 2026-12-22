@@ -266,5 +266,6 @@
       status.textContent='Optional usage unavailable; lineup editing is ready.';
     }
   };
-  loadUsage();
+  // Verified recent averages reuse the weekly points fetched by the context request.
+  Promise.resolve(window.lineupContextReady).then(loadUsage);
 })();

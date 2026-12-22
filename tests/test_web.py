@@ -189,6 +189,14 @@ def test_move_page_renders_budget_safe_waiver_queue(monkeypatch) -> None:
     assert "Waiver queue optimizer" in enriched.json()["waiver_html"]
     assert 'data-queue-add="add"' in enriched.json()["waiver_html"]
     assert "suggested across queue" in enriched.json()["waiver_html"]
+    markup = BeautifulSoup(response.text, "html.parser")
+    assert markup.select_one(".section-nav a.active")["href"] == "/moves?league=11111"
+    assert markup.select_one("#player-card")
+    fragment = BeautifulSoup(enriched.json()["waiver_html"], "html.parser")
+    card = fragment.select_one('.optimizer-move button[data-player-card="add"]')
+    assert card["type"] == "button" and card["data-league"] == "11111" and card["data-week"] == "2"
+    assert "Waiver Receiver" in card.get_text() and not card.has_attr("data-queue-add")
+    assert fragment.select_one('button[data-queue-add="add"][data-queue-drop="drop"]')
 
 
 def test_market_default_tracks_wednesday_run_and_never_opens_empty_view() -> None:
@@ -1027,7 +1035,9 @@ def test_player_leaders_show_official_ranks_ownership_and_primary_rank(monkeypat
     assert "Hidden Linebacker" not in response.text
     assert "Combined MFL + ESPN + FantasyPros + CBS + ML ranks" in response.text
     tabs = response.text.split('<nav class="roster-tools"', 1)[1].split("</nav>", 1)[0]
-    assert tabs.index("Market") < tabs.index("Watchlist") < tabs.index("Leaders")
+    assert [label.get_text() for label in BeautifulSoup(tabs, "html.parser").select("strong")] == [
+        "Market", "Trades", "Watchlist", "Rosters", "Leaders",
+    ]
     position_select = response.text.split('<select name="position">', 1)[1].split("</select>", 1)[0]
     assert position_select.index("WR + TE") < position_select.index("FLEX (RB + WR + TE)")
     assert position_select.rfind(">DEF<") > position_select.index("FLEX (RB + WR + TE)")
@@ -2662,6 +2672,74 @@ def test_emergency_lineup_question_saves_once_and_moves_to_persistent_settings(m
     assert saved["enabled"] is True
     assert saved["prompt_answered"] is True
     assert saved["replacement_mode"] == "projection"
+
+
+@pytest.mark.parametrize("view", ["studio", "classic"])
+def test_lineup_loads_editor_before_optional_reports(monkeypatch, view):
+    league = MFLLeague("54321", "0001", "My League")
+    current = web_app.BrowserSession(f"lineup-{view}", 2026, [league], "csrf")
+    monkeypatch.setattr(web_app, "sessions", {"fast": current})
+    reads = []
+    current.read_cache["2026:mfl-global:report:players"] = (
+        time.monotonic() + 60, {"p": MFLPlayer("p", "Test Player", "WR", "DET")},
+    )
+
+    class Client:
+        config = MFLConfig(2026, league.id, league.franchise_id)
+        _players = None
+        session = None
+        def players(self): pytest.fail("The public catalog is already cached")
+        def current_week(self): return 10
+        def named_players(self, ids): return [self._players[i] for i in ids]
+        def lineup_settings(self): return MFLLineupSettings(1, (MFLLineupRule("WR", 1, 1),))
+        def live_scoring(self, *, week):
+            reads.append("live")
+            return MFLLiveScoring(week, (MFLLiveMatchup((MFLLiveFranchise(
+                "0001", 0, True, 1, 0, 3600, (MFLLivePlayer("p", 0, "starter", 3600),),
+            ),)),))
+        def nfl_team_kickoffs(self, *, week):
+            self.week_games = {"DET": {"opponent": "vs BUF", "kickoff": 9999999999}}
+            return {"DET": 9999999999}
+        def projected_scores(self, *, week): return {"p": 18.5}
+        def injuries(self, *, week): return {}
+        def points_allowed(self):
+            reads.append("strength")
+            return {"BUF": {"WR+TE": 50}, "CHI": {"WR+TE": 10}}
+        def player_scores(self, *, period):
+            reads.append(period)
+            return {"p": {"YTD": 100, "AVG": 11}.get(period, period), "other": 42}
+
+    def references(players, **kwargs):
+        reads.append("references")
+        assert [p.id for p in players] == ["p"]
+        assert not kwargs.get("include_cbs") and not kwargs.get("include_fantasypros")
+        return ProjectionBlend({}, {}, {"p": 13.0}, 1, espn_ranks={"p": 5})
+
+    monkeypatch.setattr(web_app, "_client", lambda *args: Client())
+    monkeypatch.setattr(web_app, "projection_blend", references)
+    client = TestClient(web_app.app)
+    client.cookies.set("wp_session", "fast")
+    url = f"/api/lineup-context?league=54321&week=10&view={view}"
+    assert client.get(url).status_code == 404
+    page = client.get(f"/lineup?league=54321&view={view}")
+    assert page.status_code == 200 and 'data-projection="18.5"' in page.text
+    assert 'data-current="true"' in page.text and '/static/lineup-context.js?' in page.text
+    assert reads == ["live"]
+    assert client.get(url.replace("week=10", "week=9")).status_code == 404
+    assert client.get(url.replace("54321", "99999")).status_code == 404
+    data = client.get(url).json()
+    assert set(data["players"]) == {"p"} and data["median_window"] == 5
+    stats = data["players"]["p"]
+    assert stats["median"] == 7 and stats["strength"]["opponent"] == "BUF"
+    expected = ["live", "strength"]
+    if view == "classic":
+        assert (stats["ytd"], stats["avg"], stats["espn"], stats["ml"]) == (100, 11, 5, 13)
+        expected.extend(["YTD", "AVG"])
+    expected.extend([5, 6, 7, 8, 9])
+    if view == "classic":
+        expected.append("references")
+    assert client.get(url).json() == data
+    assert reads == expected
 
 
 def test_lineup_global_reads_are_shared_across_leagues(monkeypatch) -> None:

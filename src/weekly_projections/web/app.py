@@ -3582,6 +3582,8 @@ def _load_player_score_summaries(
     client: MFLClient,
     current: BrowserSession | None,
     through_week: int | None = None,
+    *,
+    include_season: bool = True,
 ) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
     """Load MFL YTD/average plus a bounded recent-game scoring median.
 
@@ -3590,7 +3592,7 @@ def _load_player_score_summaries(
     the extra context useful without causing a season's worth of requests.
     """
     reports: dict[str, dict[str, float]] = {"YTD": {}, "AVG": {}}
-    for period in reports:
+    for period in (reports if include_season else ()):
         try:
             if current is None:
                 reports[period] = client.player_scores(period=period)
@@ -4244,6 +4246,12 @@ def _load_lineup(
         )
         client.lineup_verification = _combined_verification(roster_verification, lineup_verification)
         client.lineup_scores = {}
+    if current is not None and getattr(client, "_players", None) is None and hasattr(client, "players"):
+        # Reuse the same cached public catalog as Scores on a fresh session.
+        client._players = _cached_session_read(
+            current, "mfl-global", "players", client.players,
+            ttl=86400, stale_ttl=7 * 86400, shared=True,
+        )
     roster = client.named_players(roster_ids)
     settings = read(
         "lineup-settings", client.lineup_settings,
@@ -8715,11 +8723,19 @@ def lineup_page(
     emergency_plan: InjuryReplacementPlan | None = None
     emergency_priority_players = []
     try:
-        week, recommendation, settings, blend = (
-            _load_lineup(client, requested_week=requested_week, current=current)
-            if requested_week is not None else _load_lineup(client, current=current)
+        week, recommendation, settings, blend = _load_lineup(
+            client, requested_week=requested_week, current=current,
+            include_reference=False, include_score_context=False,
         )
         _remember_catalog(current, client)
+        # Optional display data must not block editing or repeat the lineup read.
+        # Keep just this roster in memory, outside the transaction/review paths.
+        with current.read_lock:
+            current.read_cache[_lineup_context_key(current, selected, week, view)] = (
+                time.monotonic() + 900,
+                (tuple(item.player for item in recommendation.players),
+                 getattr(client, "week_games", {}), blend.mfl_scores),
+            )
         unavailable = _upcoming_out_starter_ids(
             recommendation, getattr(client, "week_games", {}), maximum_seconds=3600,
         )
@@ -8818,6 +8834,62 @@ def lineup_page(
     )
 
 
+def _lineup_context_key(current, selected, week, view):
+    return f"{current.year}:{selected.id}:lineup-context:{selected.franchise_id}:{week}:{view}"
+
+
+@app.get("/api/lineup-context")
+def lineup_context(request: Request, league: str, week: int, view: str):
+    """Return only supplemental stats for a lineup already opened in this session."""
+    current = _require_session(request)
+    selected = _league(current, league)
+    if not 1 <= week <= 18 or view not in {"studio", "classic"}:
+        raise HTTPException(status_code=400, detail="Invalid lineup view or week")
+    key = _lineup_context_key(current, selected, week, view)
+    with current.read_lock:
+        cached = current.read_cache.get(key)
+        if not cached or cached[0] <= time.monotonic():
+            raise HTTPException(status_code=404, detail="Reopen the lineup to load player context.")
+        players, week_games, projections = cached[1]
+
+    client = _client(current, selected)
+    client.week_games = week_games
+    classic = view == "classic"
+    _attach_opponent_strength(client, current, players)
+    ytd, avg, medians = _load_player_score_summaries(client, current, week, include_season=classic)
+    espn, ml, source = {}, {}, None
+    if classic:
+        # Classic displays only ESPN positional ranks and the ML reference.
+        # A roster-only result must never populate the full market rankings cache.
+        include_espn, rank_type, _, _ = _ranking_sources(current)
+        ref_key = f"{key}:references:{include_espn}:{rank_type}"
+        ids = frozenset(player.id for player in players)
+        with current.read_lock:
+            entry = current.read_cache.get(ref_key)
+        if entry and entry[0] > time.monotonic() and entry[1][0] == ids:
+            _, espn, ml, source = entry[1]
+        else:
+            blend = projection_blend(
+                players, year=current.year, week=week, mfl_scores=projections,
+                session=client.session, include_espn=include_espn, espn_rank_type=rank_type,
+            )
+            espn, ml, source = blend.espn_ranks or {}, blend.ml_scores, blend.espn_source
+            with current.read_lock:
+                current.read_cache[ref_key] = (time.monotonic() + _PROJECTIONS_TTL, (ids, espn, ml, source))
+    return {
+        "median_window": client.player_median_window,
+        "espn_source": source,
+        "players": {
+            player.id: {
+                "median": medians.get(player.id),
+                "strength": client.opponent_strength.get(player.id),
+                **({"ytd": ytd.get(player.id), "avg": avg.get(player.id),
+                    "espn": espn.get(player.id), "ml": ml.get(player.id)} if classic else {}),
+            } for player in players
+        },
+    }
+
+
 @app.get("/api/lineup-usage")
 def lineup_usage(request: Request, league: str, week: int, players: str):
     current = _require_session(request)
@@ -8827,7 +8899,8 @@ def lineup_usage(request: Request, league: str, week: int, players: str):
         raise HTTPException(status_code=400, detail="Choose a valid week and player list")
     # The page has already loaded the public player catalog. Reuse it instead
     # of fetching the MFL roster again for optional usage context.
-    known = [current.player_catalog[value] for value in ids if value in current.player_catalog]
+    catalog = current.player_catalog or {}
+    known = [catalog[value] for value in ids if value in catalog]
     if week == 1 or not known:
         return {"players": {}, "source": "nflverse", "partial": False}
     result, failures = player_usage_trends(known, year=current.year, before_week=week)
@@ -10688,6 +10761,7 @@ def api_player_market_enrichment(request: Request, league: str, revision: str = 
 
     fragment_context = {
         "request": request,
+        "league": selected,
         "week": context["week"],
         "waiver_queue": context["waiver_queue"],
         "weekly_plan": context["weekly_plan"],
